@@ -1,4 +1,4 @@
-// Uji S5 (MOCK): pemilih provider WhatsApp, api/wa, dan rute POST /webhooks/convia.
+// Uji S5 (MOCK): pemilih provider WhatsApp (watzap | convia), api/wa, dan rute POST /webhooks/convia + /webhooks/watzap/<token>.
 // Semua provider Convia di sini PALSU; tidak ada panggilan ke Convia nyata dan tidak ada koneksi WhatsApp nyata.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'amnan-s5-'));
-const { createWhatsAppFacade, resolveProviderMode, conviaConfigFromEnv } = await import('../src/whatsapp.js');
+const { createWhatsAppFacade, resolveProviderMode, conviaConfigFromEnv, watzapConfigFromEnv } = await import('../src/whatsapp.js');
 const { makeHandle } = await import('../src/api/wa.js');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,7 +34,6 @@ function fakeProvider() {
   };
   return { create, calls };
 }
-const noBaileys = () => { throw new Error('createWa (Baileys) tidak boleh dipanggil'); };
 const quiet = async (fn) => {
   const orig = console.error;
   console.error = () => {};
@@ -43,13 +42,16 @@ const quiet = async (fn) => {
 
 // ---------------------------------------------------------------- pemilih mode
 
-test('mode: default baileys; setting dipakai; env menang atas setting; nilai aneh -> invalid', () => {
-  assert.equal(resolveProviderMode({ env: {}, getSettings: () => ({}) }).mode, 'baileys');
+test('mode: default watzap; setting dipakai; env menang atas setting; baileys lama -> watzap; nilai aneh -> invalid', () => {
+  assert.equal(resolveProviderMode({ env: {}, getSettings: () => ({}) }).mode, 'watzap');
   assert.equal(resolveProviderMode({ env: {}, getSettings: () => ({ waProvider: 'convia' }) }).mode, 'convia');
-  assert.equal(resolveProviderMode({ env: { WA_PROVIDER: 'baileys' }, getSettings: () => ({ waProvider: 'convia' }) }).mode, 'baileys');
-  assert.equal(resolveProviderMode({ env: { WA_PROVIDER: ' CONVIA ' }, getSettings: () => ({ waProvider: 'baileys' }) }).mode, 'convia');
+  assert.equal(resolveProviderMode({ env: { WA_PROVIDER: 'watzap' }, getSettings: () => ({ waProvider: 'convia' }) }).mode, 'watzap');
+  assert.equal(resolveProviderMode({ env: { WA_PROVIDER: ' CONVIA ' }, getSettings: () => ({ waProvider: 'watzap' }) }).mode, 'convia');
   assert.equal(resolveProviderMode({ env: { WA_PROVIDER: '' }, getSettings: () => ({ waProvider: 'convia' }) }).mode, 'convia'); // env kosong = tidak diisi
-  assert.equal(resolveProviderMode({ env: {}, getSettings: () => { throw new Error('x'); } }).mode, 'baileys'); // settings rusak -> default
+  assert.equal(resolveProviderMode({ env: {}, getSettings: () => { throw new Error('x'); } }).mode, 'watzap'); // settings rusak -> default
+  const legacy = resolveProviderMode({ env: {}, getSettings: () => ({ waProvider: 'baileys' }) });
+  assert.deepEqual([legacy.mode, legacy.legacy], ['watzap', 'baileys']); // Baileys sudah dihapus: dialihkan, bukan gagal
+  assert.equal(resolveProviderMode({ env: { WA_PROVIDER: 'baileys' }, getSettings: () => ({}) }).mode, 'watzap');
   const bad = resolveProviderMode({ env: { WA_PROVIDER: 'rahasia-aneh' }, getSettings: () => ({}) });
   assert.equal(bad.mode, 'invalid');
   assert.ok(!bad.error.includes('rahasia-aneh'), 'nilai env tidak boleh dicetak');
@@ -70,23 +72,49 @@ test('env convia: secret boleh salah satu dari dua nama; yang hilang hanya diseb
 
 // ---------------------------------------------------------------- fasad
 
-test('fasad default (baileys): perilaku lama; provider convia tidak disentuh; webhook 404', async () => {
-  const fp = fakeProvider();
-  const baileys = { wa: { status: 'disconnected' }, start: () => 'S', stop: () => 'T', logout: () => 'L', sendText: () => 'X', handleMessage: () => 'H', getAdapter: () => 'A' };
-  const f = createWhatsAppFacade({ env: {}, getSettings: () => ({}), createWa: () => baileys, createConviaProvider: fp.create });
-  assert.equal(f.mode, 'baileys');
-  assert.equal(f.provider, null);
-  assert.equal(f.start(), 'S');
-  assert.equal(f.handleMessage(), 'H');
-  assert.equal(f.wa.status, 'disconnected');
-  assert.equal(fp.calls.created.length, 0);
-  assert.equal((await f.handleWebhook(Buffer.from('{}'), {})).status, 404);
+const WZ = { WATZAP_API_KEY: 'WZ-KUNCI-RAHASIA', WATZAP_WEBHOOK_TOKEN: 'tokenRahasiaWatzap123' };
+
+test('env watzap: kunci + token (min 16, karakter aman) wajib; opsional diteruskan; yang hilang hanya namanya', () => {
+  assert.equal(watzapConfigFromEnv(WZ).ok, true);
+  assert.deepEqual(watzapConfigFromEnv(WZ).config, { apiKey: WZ.WATZAP_API_KEY, webhookToken: WZ.WATZAP_WEBHOOK_TOKEN });
+  const m = watzapConfigFromEnv({ WATZAP_WEBHOOK_TOKEN: 'pendek' });
+  assert.equal(m.ok, false);
+  assert.equal(m.missing.length, 2);
+  assert.ok(!m.missing.join(' ').includes('pendek'));
+  assert.equal(watzapConfigFromEnv({ ...WZ, WATZAP_WEBHOOK_TOKEN: 'ada/garis-miring-12345' }).ok, false); // tidak aman di path
+  const opt = watzapConfigFromEnv({ ...WZ, WATZAP_BASE_URL: 'https://x.test/v1', WATZAP_HOST: 'klinik.id', WATZAP_NUMBER: '6281' }).config;
+  assert.deepEqual([opt.baseUrl, opt.host, opt.number], ['https://x.test/v1', 'klinik.id', '6281']);
+});
+
+test('fasad default (watzap): provider watzap dibuat dari env; convia tidak disentuh; panggilan diteruskan', async () => {
+  const fw = fakeProvider();
+  const fc = fakeProvider();
+  const f = createWhatsAppFacade({ env: WZ, getSettings: () => ({}), factories: { watzap: fw.create, convia: fc.create } });
+  assert.equal(f.mode, 'watzap');
+  assert.deepEqual(fw.calls.created, [{ apiKey: WZ.WATZAP_API_KEY, webhookToken: WZ.WATZAP_WEBHOOK_TOKEN }]);
+  assert.equal(fc.calls.created.length, 0);
+  await f.start();
+  assert.equal(fw.calls.start, 1);
+  assert.deepEqual(await f.handleWebhook(Buffer.from('{}'), 'tok'), { status: 200, body: { ok: true } });
+  assert.equal(fw.calls.webhook[0][1], 'tok');
+});
+
+test('fasad watzap: env kurang -> misconfigured tegas, tidak beralih ke Convia, tanpa nilai rahasia', async () => {
+  const fc = fakeProvider();
+  const f = createWhatsAppFacade({ env: { WATZAP_API_KEY: WZ.WATZAP_API_KEY, ...FULL }, getSettings: () => ({}), factories: { convia: fc.create } });
+  assert.equal(f.mode, 'watzap');
+  assert.equal(f.wa.status, 'misconfigured');
+  assert.match(f.wa.error, /WATZAP_WEBHOOK_TOKEN/);
+  assert.ok(!f.wa.error.includes('RAHASIA'));
+  assert.equal(fc.calls.created.length, 0);
+  await quiet(() => assert.rejects(() => f.sendText('1@s.whatsapp.net', 'x'), (e) => e.code === 'WA_NOT_CONNECTED'));
+  assert.equal((await f.handleWebhook(Buffer.from('{}'), 'x')).status, 503);
 });
 
 test('fasad convia: provider dibuat dari env (alias secret), semua panggilan diteruskan', async () => {
   const fp = fakeProvider();
   const env = { WA_PROVIDER: 'convia', CONVIA_API_KEY: 'k1', CONVIA_SIGNING_SECRET: 's1', CONVIA_PHONE_NUMBER_ID: 'p1', CONVIA_BASE_URL: 'https://x.test' };
-  const f = createWhatsAppFacade({ env, getSettings: () => ({}), createWa: noBaileys, createConviaProvider: fp.create });
+  const f = createWhatsAppFacade({ env, getSettings: () => ({}), factories: { convia: fp.create } });
   assert.equal(f.mode, 'convia');
   assert.deepEqual(fp.calls.created, [{ apiKey: 'k1', webhookSecret: 's1', phoneNumberId: 'p1', baseUrl: 'https://x.test' }]);
   assert.equal(f.provider.wa, f.wa);
@@ -104,7 +132,7 @@ test('fasad convia: provider dibuat dari env (alias secret), semua panggilan dit
 
 test('fasad convia dari settings.waProvider (env WA_PROVIDER kosong)', () => {
   const fp = fakeProvider();
-  const f = createWhatsAppFacade({ env: FULL, getSettings: () => ({ waProvider: 'convia' }), createWa: noBaileys, createConviaProvider: fp.create });
+  const f = createWhatsAppFacade({ env: FULL, getSettings: () => ({ waProvider: 'convia' }), factories: { convia: fp.create } });
   assert.equal(f.mode, 'convia');
 });
 
@@ -115,7 +143,7 @@ test('env convia hilang -> misconfigured, tegas, tidak jatuh ke Baileys, tanpa m
     { WA_PROVIDER: 'convia', CONVIA_WEBHOOK_SECRET: FULL.CONVIA_WEBHOOK_SECRET }, // API key hilang
   ]) {
     const fp = fakeProvider();
-    const f = createWhatsAppFacade({ env, getSettings: () => ({}), createWa: noBaileys, createConviaProvider: fp.create });
+    const f = createWhatsAppFacade({ env, getSettings: () => ({}), factories: { convia: fp.create } });
     assert.equal(f.mode, 'convia');
     assert.equal(f.wa.status, 'misconfigured');
     assert.equal(f.wa.qr, null);
@@ -135,15 +163,15 @@ test('env convia hilang -> misconfigured, tegas, tidak jatuh ke Baileys, tanpa m
 
 test('modul provider gagal dimuat / provider gagal dibuat / nilai mode aneh -> misconfigured', async () => {
   const fp = fakeProvider();
-  const miss = createWhatsAppFacade({ env: { WA_PROVIDER: 'convia', ...FULL }, getSettings: () => ({}), createWa: noBaileys, createConviaProvider: null, conviaLoadError: new Error('x') });
+  const miss = createWhatsAppFacade({ env: { WA_PROVIDER: 'convia', ...FULL }, getSettings: () => ({}), factories: { convia: null }, loadErrors: { convia: new Error('x') } });
   assert.equal(miss.wa.status, 'misconfigured');
   const boom = await quiet(() => createWhatsAppFacade({
-    env: { WA_PROVIDER: 'convia', ...FULL }, getSettings: () => ({}), createWa: noBaileys,
-    createConviaProvider: () => { throw new Error(`gagal dengan ${FULL.CONVIA_API_KEY}`); },
+    env: { WA_PROVIDER: 'convia', ...FULL }, getSettings: () => ({}),
+    factories: { convia: () => { throw new Error(`gagal dengan ${FULL.CONVIA_API_KEY}`); } },
   }));
   assert.equal(boom.wa.status, 'misconfigured');
   assert.ok(!boom.wa.error.includes('RAHASIA'));
-  const odd = createWhatsAppFacade({ env: { WA_PROVIDER: 'foo', ...FULL }, getSettings: () => ({}), createWa: noBaileys, createConviaProvider: fp.create });
+  const odd = createWhatsAppFacade({ env: { WA_PROVIDER: 'foo', ...FULL }, getSettings: () => ({}), factories: { convia: fp.create } });
   assert.equal(odd.wa.status, 'misconfigured');
   assert.equal(odd.mode, 'invalid');
   assert.equal(fp.calls.created.length, 0);
@@ -155,11 +183,11 @@ test('tidak ada rahasia di log (console) saat memilih, memulai, dan gagal', asyn
   console.error = console.log = console.warn = (...a) => lines.push(a.map(String).join(' '));
   try {
     const fp = fakeProvider();
-    const ok = createWhatsAppFacade({ env: { WA_PROVIDER: 'convia', ...FULL }, getSettings: () => ({}), createWa: noBaileys, createConviaProvider: fp.create });
+    const ok = createWhatsAppFacade({ env: { WA_PROVIDER: 'convia', ...FULL }, getSettings: () => ({}), factories: { convia: fp.create } });
     await ok.start();
-    const bad = createWhatsAppFacade({ env: { WA_PROVIDER: 'convia', CONVIA_API_KEY: FULL.CONVIA_API_KEY }, getSettings: () => ({}), createWa: noBaileys, createConviaProvider: fp.create });
+    const bad = createWhatsAppFacade({ env: { WA_PROVIDER: 'convia', CONVIA_API_KEY: FULL.CONVIA_API_KEY }, getSettings: () => ({}), factories: { convia: fp.create } });
     await bad.start();
-    createWhatsAppFacade({ env: { WA_PROVIDER: 'convia', ...FULL }, getSettings: () => ({}), createWa: noBaileys, createConviaProvider: () => { throw new Error(FULL.CONVIA_API_KEY); } });
+    createWhatsAppFacade({ env: { WA_PROVIDER: 'convia', ...FULL }, getSettings: () => ({}), factories: { convia: () => { throw new Error(FULL.CONVIA_API_KEY); } } });
   } finally {
     Object.assign(console, { error: orig.e, log: orig.l, warn: orig.w });
   }
@@ -181,13 +209,13 @@ function callApi(handle, method, p, role) {
   return handle({ method }, {}, new URL('http://x' + p), ctx).then((handled) => ({ handled, out, audits }));
 }
 
-test('api/wa: mode convia menampilkan mode, tanpa QR (admin pun), logout tidak melempar dan memberi pesan', async () => {
+test('api/wa: mode convia menampilkan mode, tanpa QR, logout tidak melempar dan memberi pesan', async () => {
   const wa = { status: 'connected', number: '62811' }; // objek wa provider: tanpa qr/error/since
   const handle = makeHandle({ wa, logout: async () => ({ message: 'Tidak ada QR di mode Convia.' }), unread: () => 2, mode: 'convia' });
   let r = await callApi(handle, 'GET', '/api/wa/status', 'admin');
   assert.equal(r.out.body.mode, 'convia');
   assert.equal(r.out.body.status, 'connected');
-  assert.equal(r.out.body.qr, null);
+  assert.equal(r.out.body.qr, null); // tidak ada QR lagi
   assert.equal(r.out.body.error, null);
   assert.equal(r.out.body.reconnectAttempts, 0);
   assert.equal(r.out.body.unread, 2);
@@ -208,16 +236,15 @@ test('api/wa: status misconfigured tampil apa adanya dengan pesan galat', async 
   assert.match(r.out.body.error, /CONVIA_API_KEY/);
 });
 
-test('api/wa: mode baileys tidak berubah (QR hanya admin, logout {ok:true})', async () => {
-  const wa = { status: 'qr', qr: 'data:qr', number: null, error: null, since: 5, reconnectAttempts: 2 };
-  const handle = makeHandle({ wa, logout: async () => {}, unread: () => 3 }); // mode bawaan baileys
+test('api/wa: mode bawaan watzap, tanpa QR; logout memberi pesan (tidak ada sesi)', async () => {
+  const wa = { status: 'connected', qr: 'data:lama', number: null, error: null, since: 5, reconnectAttempts: 0 };
+  const handle = makeHandle({ wa, logout: async () => {}, unread: () => 3 });
   let r = await callApi(handle, 'GET', '/api/wa/status', 'admin');
-  assert.equal(r.out.body.qr, 'data:qr');
-  assert.equal(r.out.body.mode, 'baileys');
-  r = await callApi(handle, 'GET', '/api/wa/status', 'agent');
-  assert.equal(r.out.body.qr, null);
+  assert.equal(r.out.body.mode, 'watzap');
+  assert.equal(r.out.body.qr, null); // QR lama tidak pernah bocor
   r = await callApi(handle, 'POST', '/api/wa/logout', 'admin');
-  assert.deepEqual(r.out.body, { ok: true });
+  assert.equal(r.out.body.loggedOut, false);
+  assert.ok(r.out.body.message);
 });
 
 // ---------------------------------------------------------------- rute server (server.js asli, provider PALSU)
@@ -243,6 +270,21 @@ export function createConviaProvider(cfg) {
 }
 `;
 
+const FAKE_WATZAP = `
+import crypto from 'node:crypto';
+export function createWatzapProvider(cfg) {
+  return {
+    wa: { status: 'connected', number: null },
+    async start() {}, async stop() {}, async logout() { return { message: 'x' }; }, async sendText() {}, getAdapter: () => null,
+    async handleWebhook(raw, token) {
+      if (token !== cfg.webhookToken) return { status: 401, body: { error: 'invalid_token' } };
+      if (raw.toString().includes('LEMPAR')) throw new Error('RAHASIA-DI-GALAT');
+      return { status: 200, body: { len: raw.length, sha256: crypto.createHash('sha256').update(raw).digest('hex') } };
+    },
+  };
+}
+`;
+
 function copyApp() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amnan-s5app-'));
   fs.copyFileSync(path.join(ROOT, 'server.js'), path.join(dir, 'server.js'));
@@ -252,6 +294,7 @@ function copyApp() {
   fs.cpSync(path.join(ROOT, 'public'), path.join(dir, 'public'), { recursive: true });
   fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules'), 'junction');
   fs.writeFileSync(path.join(dir, 'src', 'wa-convia-provider.js'), FAKE_PROVIDER);
+  fs.writeFileSync(path.join(dir, 'src', 'wa-watzap-provider.js'), FAKE_WATZAP);
   return dir;
 }
 
@@ -267,7 +310,7 @@ async function startApp(dir, env) {
   const port = await freePort();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'amnan-s5data-'));
   const clean = { ...process.env };
-  for (const k of Object.keys(clean)) if (k.startsWith('CONVIA_') || k === 'WA_PROVIDER') delete clean[k];
+  for (const k of Object.keys(clean)) if (k.startsWith('CONVIA_') || k.startsWith('WATZAP_') || k === 'WA_PROVIDER') delete clean[k];
   const child = spawn(process.execPath, ['server.js'], {
     cwd: dir,
     env: { ...clean, APP_DIR: dir, ENV_FILE: path.join(dir, 'tidak-ada.env'), PORT: String(port), DATA_DIR: dataDir, DASHBOARD_USER: 'admin', DASHBOARD_PASSWORD: 'sandi-uji-12345', BOT_NO_DELAY: '1', TZ: 'Asia/Jakarta', ...env },
@@ -357,6 +400,36 @@ test('server: mode convia dengan env kurang -> rute ada tapi 503, status misconf
     assert.ok(!srv.logs().includes('API-KEY-RAHASIA'));
   } finally {
     await srv?.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('server: rute /webhooks/watzap/<token> HANYA di mode watzap; token salah 401; token tidak pernah masuk log (MOCK)', async () => {
+  const dir = copyApp();
+  let cv; let wz;
+  try {
+    cv = await startApp(dir, { WA_PROVIDER: 'convia', CONVIA_API_KEY: 'k', CONVIA_WEBHOOK_SECRET: 's' });
+    assert.equal((await fetch(cv.base + '/webhooks/watzap/apa-saja-12345678', { method: 'POST', body: '{}' })).status, 404);
+    await cv.stop(); cv = null;
+
+    const TOKEN = 'TokenRahasiaWebhook99';
+    wz = await startApp(dir, { WATZAP_API_KEY: 'WZ-KEY-RAHASIA', WATZAP_WEBHOOK_TOKEN: TOKEN }); // bawaan = watzap
+    const body = Buffer.from('{"entry":[]}');
+    let r = await fetch(wz.base + '/webhooks/watzap/' + TOKEN, { method: 'POST', body }); // tanpa cookie/CSRF
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).sha256, crypto.createHash('sha256').update(body).digest('hex'));
+    assert.equal((await fetch(wz.base + '/webhooks/watzap/TokenSalahSekali1234', { method: 'POST', body })).status, 401);
+    assert.equal((await fetch(wz.base + '/webhooks/watzap', { method: 'POST', body })).status, 404); // tanpa token
+    assert.equal((await fetch(wz.base + '/webhooks/watzap/' + TOKEN)).status, 405);
+    r = await fetch(wz.base + '/webhooks/watzap/' + TOKEN, { method: 'POST', body: 'LEMPAR' });
+    assert.equal(r.status, 500);
+    assert.ok(!(await r.text()).includes('RAHASIA'));
+    assert.equal((await fetch(wz.base + '/webhooks/convia', { method: 'POST', body: '{}' })).status, 404);
+    const logs = wz.logs();
+    for (const x of [TOKEN, 'WZ-KEY-RAHASIA', 'RAHASIA-DI-GALAT']) assert.ok(!logs.includes(x), `log memuat ${x}`);
+  } finally {
+    await cv?.stop();
+    await wz?.stop();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

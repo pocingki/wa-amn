@@ -82,11 +82,11 @@ export function icon(name, cls = 'icon-sm') {
 /** Tampilan status WhatsApp. `disabled` = soket tidak dinyalakan; `disconnected` = soket hidup tetapi putus. */
 export const WA_STATUS = {
   connected: { cls: 'wa-ok', icon: 'ok', long: 'WA Terhubung', short: 'Terhubung', label: 'TERHUBUNG', tone: 'text-green-800' },
-  qr: { cls: 'wa-warn', icon: 'qr', long: 'Menunggu Scan QR', short: 'Scan QR', label: 'MENUNGGU SCAN QR', tone: 'text-amber-800' },
   connecting: { cls: 'wa-warn', icon: 'refresh', long: 'Menghubungkan…', short: 'Menyambung', label: 'MENGHUBUNGKAN', tone: 'text-amber-800' },
   disconnected: { cls: 'wa-bad', icon: 'x-circle', long: 'WA Terputus', short: 'Putus', label: 'TERPUTUS', tone: 'text-red-800' },
   disabled: { cls: 'wa-off', icon: 'info', long: 'WA Nonaktif', short: 'Nonaktif', label: 'NONAKTIF', tone: 'text-gray-700' },
   unavailable: { cls: 'wa-off', icon: 'info', long: 'WA Tidak tersedia', short: 'Tidak ada', label: 'TIDAK TERSEDIA', tone: 'text-gray-700' },
+  misconfigured: { cls: 'wa-bad', icon: 'x-circle', long: 'WA Belum dikonfigurasi', short: 'Belum diatur', label: 'KONFIGURASI BELUM LENGKAP', tone: 'text-red-800' },
 };
 export const waStatusView = (status) => WA_STATUS[status] || WA_STATUS.unavailable;
 

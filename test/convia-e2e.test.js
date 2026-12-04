@@ -396,10 +396,10 @@ test('[MOCK] log server tidak memuat API key, secret, atau isi pesan', () => {
 });
 
 // ---------------------------------------------------------------- server lain
-test('[MOCK] mode baileys tidak membuka /webhooks/convia (404)', async () => {
+test('[MOCK] mode watzap tidak membuka /webhooks/convia (404)', async () => {
   // DISABLE_WA=1 supaya Baileys tidak membuka koneksi nyata ke WhatsApp. Catatan: rute tertutup di sini juga karena
-  // modul WA tidak dimuat; logika pemilihan mode baileys ditutup tes fasad di test/wa-provider-select.test.js.
-  const s = await startServer({ env: { DISABLE_WA: '1', WA_PROVIDER: 'baileys' } });
+  // modul WA tidak dimuat; logika pemilihan mode ditutup tes fasad di test/wa-provider-select.test.js.
+  const s = await startServer({ env: { DISABLE_WA: '1', WA_PROVIDER: 'watzap' } });
   try {
     const wh = formatA({ phone: newPhone() });
     const res = await fetch(s.base + '/webhooks/convia', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-webhook-signature': sign(wh.raw) }, body: wh.raw });

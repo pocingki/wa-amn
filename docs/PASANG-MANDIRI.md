@@ -17,7 +17,7 @@ Untuk client yang menjalankan AMNAN LIVE sendiri di laptop/PC Windows. Panduan l
    ```
 3. Buka folder `amnan-live`, klik dua kali **`Mulai-Amnan.bat`**.
    - Pertama kali, aplikasi memasang komponennya (butuh internet, beberapa menit) lalu bertanya: nama brand, tagline, warna, nama pengguna, dan password. Kosongkan password bila ingin dibuatkan otomatis, lalu **catat** yang ditampilkan.
-   - Browser terbuka ke dashboard. Login, buka **Pengaturan > Koneksi WhatsApp**, lalu scan QR dengan WhatsApp di HP (Perangkat Tertaut).
+   - Isi `WATZAP_API_KEY` dan `WATZAP_WEBHOOK_TOKEN` di `.env`, lalu daftarkan webhook di Watzap (lihat `docs/INTEGRASI-WATZAP.md`). Login, lalu pastikan **Pengaturan > WhatsApp** menunjukkan TERHUBUNG.
 
 Selanjutnya cukup klik `Mulai-Amnan.bat` setiap kali ingin menjalankan. **Jendela hitamnya harus tetap terbuka dan laptop harus menyala dan online** agar bot membalas pesan.
 
@@ -48,4 +48,4 @@ Tutup `Mulai-Amnan.bat`, klik **`Update-Amnan.bat`** (mengambil kode terbaru, me
 - Data ada di folder `data/`, kuncinya di `.env`. **Salin keduanya** secara berkala ke flashdisk atau penyimpanan lain. Tanpa `.env`, data terenkripsi tidak bisa dibuka lagi.
 - Cadangan otomatis harian tersimpan di `data/backups/` (di laptop yang sama, jadi bukan pengganti salinan di luar laptop).
 - Jangan membagikan `.env` dan folder `data/`.
-- WhatsApp dihubungkan lewat Baileys (tidak resmi). Pakai nomor yang siap dengan risiko pembatasan; jangan kirim pesan massal.
+- WhatsApp dihubungkan lewat API resmi (Watzap bawaan, atau Convia). Webhook butuh alamat HTTPS publik (tunnel/reverse proxy) agar pesan masuk.

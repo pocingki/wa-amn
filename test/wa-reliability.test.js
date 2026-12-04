@@ -1,5 +1,5 @@
 // Regresi F-01: pesan WA tidak boleh ditandai seen sebelum benar-benar tersimpan dan diproses.
-// Memakai fasad WhatsApp asli + pipeline asli dengan dependensi palsu (tanpa WhatsApp sungguhan).
+// Memakai pipeline masuk asli (createInbound, dipakai Watzap & Convia) + pipeline bot asli dengan dependensi palsu.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,8 +11,26 @@ process.env.AMNAN_NO_BG = '1';
 process.env.BOT_NO_DELAY = '1';
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-rel-'));
 
-const { createWhatsApp } = await import('../src/whatsapp.js');
+const { createInbound } = await import('../src/wa-convia-inbound.js');
+
+// Pengganti fasad lama: raw berbentuk { key, pushName, messageTimestamp, _t } diubah jadi envelope lalu diproses.
+function createWhatsApp({ sender, convs, handleIncoming, emit = () => {}, now = Date.now, retryDelaysMs = [], sleep } = {}) {
+  const inbound = createInbound({
+    handleIncoming: handleIncoming || ((env, send) => realHandleIncoming(env, send)),
+    saveMedia: async () => ({ mediaId: null }),
+    convs: convs || { seenMessage: (id) => C.seenMessage(id), markSeen: (id) => C.markSeen(id) },
+    emit, now, retryDelaysMs, sleep: sleep || (async () => {}),
+    sendText: (jid, text) => sender.sendText(jid, text),
+  });
+  const toEnv = (raw) => {
+    const jid = raw.key.remoteJid;
+    return { waId: raw.key.id, jid, phone: jid.split('@')[0], lid: null, name: raw.pushName || '', ts: Number(raw.messageTimestamp) * 1000 || now(),
+      kind: 'text', text: raw._t ?? 'halo', caption: '', mediaId: null, mediaError: null, fromMe: !!raw.key.fromMe, fromPhone: !!raw.key.fromMe, source: {} };
+  };
+  return { handleMessage: (raw) => inbound.processEnvelope(toEnv(raw)) };
+}
 const { processIncoming, handleIncoming } = await import('../src/bot-pipeline.js');
+const realHandleIncoming = handleIncoming;
 const D = await import('../src/db.js');
 const C = await import('../src/conversations.js');
 
@@ -76,7 +94,6 @@ function harness(o = {}) {
   const p = pipelineDeps(o);
   const seen = new Set(), timeline = [], emits = [];
   const f = createWhatsApp({
-    createConnection: () => ({ wa: { status: 'connected' }, adapter: () => ({}), start() {}, stop() {}, logout() {} }),
     sender: { sendText: async () => ({ waId: 'x' }), wasSentBySystem: () => false },
     convs: {
       seenMessage: (id) => seen.has(id),
@@ -86,8 +103,6 @@ function harness(o = {}) {
         seen.add(id);
       },
     },
-    extractMessage: () => ({ kind: 'text', text: 'halo', caption: '', hasMedia: false, source: {} }),
-    resolveIdentity: async (k) => ({ jid: k.remoteJid, phone: k.remoteJid.split('@')[0], lid: null }),
     handleIncoming: (env) => processIncoming(env, p.d),
     emit: (t, pl) => emits.push([t, pl]),
     now: () => NOW,
@@ -251,10 +266,7 @@ test('kirim gagal setelah AI sukses: kuota dilepas, balasan failed, pesan tetap 
 test('dua pesan berdekatan (fasad + antrean + DB nyata): berurutan, pembuka sekali, seen setelah masing-masing handled', async () => {
   const sent = [];
   const f = createWhatsApp({
-    createConnection: () => ({ wa: { status: 'connected' }, adapter: () => ({}), start() {}, stop() {}, logout() {} }),
     sender: { sendText: async (jid, text) => { await new Promise((r) => setTimeout(r, 10)); sent.push(text); return { waId: 'q' + sent.length }; }, wasSentBySystem: () => false },
-    extractMessage: (r) => ({ kind: 'text', text: r._t, caption: '', hasMedia: false, source: {} }),
-    resolveIdentity: async (k) => ({ jid: k.remoteJid, phone: '62855', lid: null }),
     emit: () => {},
     retryDelaysMs: [],
   });

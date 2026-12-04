@@ -1,5 +1,5 @@
-// Pengaturan dengan sub menu (tab): Umum, WhatsApp (QR Baileys + serah-terima), Balasan AI (kuota, pemakaian), Integrasi (Acesio, Booking Live),
-// Notifikasi & data (Telegram, retensi). Mode API resmi (Convia) disembunyikan dari UI; kode backend tidak berubah.
+// Pengaturan dengan sub menu (tab): Umum, WhatsApp (pilihan API resmi Watzap/Convia + serah-terima), Balasan AI (kuota, pemakaian),
+// Integrasi (Acesio, Booking Live), Notifikasi & data (Telegram, retensi).
 import { checkBase, normalizeHex, paletteFrom, DEFAULT_PALETTE } from '../brand-color.js';
 import * as booking from './integrasi.js';
 import {
@@ -7,7 +7,7 @@ import {
   loadSettings, getSettings, saveSettings, onSettingsChange,
 } from '../lib.js';
 
-let stopPoll = null, stopUsage = null, off = null, offEv = null, lastQr = null, canEdit = true, root, brandInfo = null;
+let stopPoll = null, stopUsage = null, off = null, offEv = null, canEdit = true, root, brandInfo = null;
 const TAB_LIST = [['umum', 'Umum'], ['whatsapp', 'WhatsApp'], ['ai', 'Balasan AI'], ['agen', 'Agen CRM'], ['integrasi', 'Integrasi'], ['notif', 'Notifikasi & data']];
 const TAB_KEY = 'amn-pengaturan-tab';
 const SAVE_TABS = ['umum', 'whatsapp', 'notif', 'agen']; // tab yang memakai tombol Simpan pengaturan
@@ -36,6 +36,10 @@ export function buildSettingsPatch(v, cur = {}) {
   for (const k of ['openingMessage', 'handoverMessage']) if (k in v) txt(k, 2000); // dikelola di halaman Pesan
   p.botEnabled = v.botEnabled === 'on';
   p.autoTakeoverOnPhoneReply = v.autoTakeoverOnPhoneReply === 'on';
+  if ('waProvider' in v) {
+    const w = buildWaProviderPatch(v.waProvider, cur);
+    if (w.errors.length) errors.push(...w.errors); else p.waProvider = w.patch.waProvider;
+  }
   const num = (k, label, min, max, target = p) => {
     const raw = String(v[k] ?? '').trim();
     const n = Number(raw);
@@ -224,27 +228,47 @@ export function usageView(u, tz = 'Asia/Jakarta') {
   };
 }
 
-const WA_PROVIDER_VALUES = ['baileys', 'convia'];
+const WA_PROVIDER_VALUES = ['watzap', 'convia'];
+const WA_PROVIDER_LABEL = { watzap: 'Watzap (WABA)', convia: 'Convia' };
 
-/** Validasi pilihan koneksi WhatsApp (murni, diuji). Tidak dipakai UI sejak mode API resmi disembunyikan; backend dan tes tetap memakainya. */
+/** Validasi pilihan koneksi WhatsApp (murni, diuji). Nilai lama/kosong dianggap 'watzap'. */
 export function buildWaProviderPatch(value, cur = {}) {
   const v = String(value ?? '').trim();
   if (!WA_PROVIDER_VALUES.includes(v)) return { patch: null, changed: false, errors: [{ field: 'waProvider', msg: 'Pilih salah satu jenis koneksi WhatsApp.' }] };
-  return { patch: { waProvider: v }, changed: v !== (cur.waProvider || 'baileys'), errors: [] };
+  const before = WA_PROVIDER_VALUES.includes(cur.waProvider) ? cur.waProvider : 'watzap';
+  return { patch: { waProvider: v }, changed: v !== before, errors: [] };
 }
 
-/** Alamat webhook Convia (tidak ditampilkan di UI; dipertahankan untuk tes). */
-export function webhookAddress(convia) {
-  const path = convia?.webhookPath || '/webhooks/convia';
-  const base = String(convia?.publicUrl || '').replace(/\/+$/, '');
-  return { url: base + path, complete: !!base };
+/** Alamat webhook provider. Watzap: token rahasia tidak dikirim server, jadi ditampilkan sebagai <WATZAP_WEBHOOK_TOKEN>. */
+export function webhookAddress(info, provider = 'convia') {
+  const path = info?.webhookPath || (provider === 'watzap' ? '/webhooks/watzap/' : '/webhooks/convia');
+  const base = String(info?.publicUrl || '').replace(/\/+$/, '');
+  return { url: base + path + (provider === 'watzap' ? '<WATZAP_WEBHOOK_TOKEN>' : ''), complete: !!base };
+}
+
+function providerCardHTML(S, dis) {
+  const cur = WA_PROVIDER_VALUES.includes(S.waProvider) ? S.waProvider : 'watzap';
+  const info = (k) => S[k] || {};
+  const row = (k) => {
+    const i = info(k);
+    const w = webhookAddress(i, k);
+    return `<label class="flex items-start gap-3 border border-gray-200 rounded-lg p-3 text-sm bg-white">
+      <input type="radio" name="waProvider" value="${k}" class="mt-1 shrink-0" ${cur === k ? 'checked' : ''} ${dis}>
+      <span class="min-w-0 space-y-1"><span class="block font-medium text-gray-900">${WA_PROVIDER_LABEL[k]} ${i.configured ? '<span class="tag tag-ok">env lengkap</span>' : '<span class="tag tag-warn">env belum lengkap</span>'}</span>
+      <span class="block text-xs text-gray-600">Alamat webhook: <code class="break-all">${esc(w.url)}</code>${w.complete ? '' : ' (isi PUBLIC_URL di .env untuk alamat lengkap)'}</span></span></label>`;
+  };
+  const override = S.convia?.envOverride;
+  return `<fieldset class="space-y-3"><legend class="font-semibold text-brand-800 mb-2">Jenis koneksi (API resmi)</legend>
+    ${WA_PROVIDER_VALUES.map(row).join('')}
+    ${override ? `<p class="text-xs text-amber-800">WA_PROVIDER=${esc(override)} di .env mengalahkan pilihan ini.</p>` : ''}
+    <p class="text-xs text-gray-600">Kunci API dan token webhook diisi di .env (WATZAP_API_KEY, WATZAP_WEBHOOK_TOKEN / CONVIA_*). Perubahan berlaku setelah server di-restart. Pesan bebas hanya bisa dikirim dalam 24 jam sejak pesan terakhir customer.</p>
+  </fieldset>`;
 }
 
 const chk = (name, on, label, hint = '', dis = '') => `<label class="flex items-start gap-2 text-sm font-medium"><input type="checkbox" name="${name}" class="mt-1" ${on ? 'checked' : ''} ${dis}><span>${label}${hint ? `<span class="block text-xs text-gray-600 font-normal">${hint}</span>` : ''}</span></label>`;
 
 export async function mount(el) {
   root = el;
-  lastQr = null;
   const [, me, bi] = await Promise.all([loadSettings(), getMe().catch(() => null), api('/api/brand').catch(() => null)]);
   brandInfo = bi;
   canEdit = isAdminRole(me);
@@ -425,20 +449,13 @@ function render() {
     </div>
     <div data-panel="whatsapp" class="space-y-6" hidden>
     <div class="card space-y-4">
-      <div><h2 class="font-bold text-lg text-gray-900">Koneksi WhatsApp</h2><p class="text-sm text-gray-600">Tautkan nomor WhatsApp lewat scan QR (Baileys), lalu pantau statusnya</p></div>
+      <div><h2 class="font-bold text-lg text-gray-900">Koneksi WhatsApp</h2><p class="text-sm text-gray-600">WhatsApp Business API resmi lewat Watzap atau Convia</p></div>
       <div class="border border-gray-200 rounded-xl p-4 bg-gray-50 space-y-2 text-sm" aria-live="polite">
         <p class="font-medium">Status Koneksi Saat Ini: <span id="w-label" class="font-bold inline-flex items-center gap-1 text-red-800">TERPUTUS</span></p>
         <p id="w-number" class="text-gray-700 break-words" hidden></p>
         <p id="w-error" class="text-red-800 break-words" hidden></p>
       </div>
-      <div id="w-qr" class="flex-col items-center gap-3 border border-dashed border-gray-300 rounded-xl p-6" hidden>
-        <img id="w-img" alt="QR code login WhatsApp" class="w-64 max-w-full h-auto aspect-square">
-        <p class="text-sm text-gray-600 text-center">Scan QR ini dari WhatsApp di HP. QR diperbarui otomatis.</p>
-      </div>
-      ${canEdit ? '<button type="button" id="w-logout" class="text-sm font-medium px-4 py-2 rounded-lg border border-red-300 text-red-800 hover:bg-red-50" hidden>Putuskan &amp; ganti nomor</button>' : ''}
-      <ol id="w-steps" class="list-decimal list-inside space-y-1 text-sm text-gray-700" ${S.waProvider === 'convia' ? 'hidden' : ''}>
-        <li>Buka WhatsApp di HP, masuk ke Perangkat Tertaut.</li><li>Pilih Tautkan Perangkat, lalu scan QR di atas.</li><li>Setelah TERHUBUNG, chat masuk ke nomor tersebut diproses bot.</li>
-      </ol>
+      ${providerCardHTML(S, dis)}
     </div>
       <div class="card space-y-6">
       <fieldset class="space-y-4"><legend class="font-semibold text-brand-800 mb-2">Serah-terima &amp; ketahanan</legend>
@@ -471,7 +488,7 @@ function render() {
 
     </div>
     <div data-panel="agen" class="card space-y-6" hidden>
-      <div><h2 class="font-bold text-lg text-gray-900">Agen CRM</h2><p class="text-sm text-gray-600">Saat lead sudah Hot, bot tetap memegang percakapan dan meminta customer mengisi formulir data. Setelah lengkap, chat dialihkan ke admin untuk pelunasan DP. Berlaku untuk Baileys dan Convia.</p></div>
+      <div><h2 class="font-bold text-lg text-gray-900">Agen CRM</h2><p class="text-sm text-gray-600">Saat lead sudah Hot, bot tetap memegang percakapan dan meminta customer mengisi formulir data. Setelah lengkap, chat dialihkan ke admin untuk pelunasan DP. Berlaku untuk Watzap dan Convia.</p></div>
       <input type="hidden" name="crmAgentForm" value="1">
       ${chk('crmEnabled', A_CRM.enabled, 'Aktifkan agen CRM', 'Kolom formulir mengikuti data Acesio (Nama, Jenis kelamin, Tanggal lahir, Pekerjaan, Domisili, dan sumber referensi). Customer lama hanya diminta kolom yang masih kosong. No RM dan SOAP tidak pernah ditanyakan.', dis)}
       ${chk('crmAskBooking', A_CRM.askBooking, 'Tanyakan booking di formulir', 'Customer diminta mengisi layanan, tanggal, dan jam. Jam dicek ke jadwal Acesio; yang penuh ditolak dengan usulan jam lain. Admin masih bisa mengoreksi di detail lead.', dis)}
@@ -482,7 +499,7 @@ function render() {
         ${field('Nominal DP', `<input name="crmDpAmount" class="${INP}" maxlength="60" placeholder="Contoh: Rp 100.000" value="${esc(A_CRM.dpAmount)}" ${dis}>`, 'Kosongkan bila nominal tidak ingin disebut')}
         ${field('Nomor rekening', `<textarea name="crmBank" rows="3" class="${INP}" maxlength="600" placeholder="BCA 1234567890 a.n. Nama Klinik" ${dis}>${esc(A_CRM.bankAccounts)}</textarea>`, 'Satu rekening per baris')}
         <div id="q-assets" class="space-y-3">${assetRows(brandInfo, !canEdit, ['qris'])}</div>
-        ${field('Pesan info DP', `<textarea name="crmDpMessage" rows="4" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.dpMessage)}</textarea>`, '{nominal} = nominal DP, {rekening} = daftar rekening, {nama} = nama customer. Gambar QRIS dikirim otomatis di bawah pesan ini (jalur Baileys).')}
+        ${field('Pesan info DP', `<textarea name="crmDpMessage" rows="4" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.dpMessage)}</textarea>`, '{nominal} = nominal DP, {rekening} = daftar rekening, {nama} = nama customer. Gambar QRIS belum bisa dikirim otomatis lewat API resmi; bila diunggah, admin diminta mengirimkannya manual.')}
         ${field('Pesan bila DP belum masuk', `<textarea name="crmDpNotReceived" rows="2" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.dpNotReceivedMessage)}</textarea>`, 'Dikirim ke customer saat admin menekan "Belum masuk"; bot kembali memegang chat')}
         ${field('Pesan saat bukti bayar diterima', `<textarea name="crmProofMessage" rows="2" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.proofMessage)}</textarea>`, '{admin} = nama admin')}
       </fieldset>
@@ -509,7 +526,6 @@ function render() {
   <div data-panel="ai" hidden>${aiSectionHTML(A, dis)}</div>
   ${canEdit ? `<div data-panel="integrasi" hidden>${acesioSectionHTML()}<div id="booking-box" class="mt-6"></div></div>` : ''}
   </div>`;
-  lastQr = null;
 
   bindTabs();
   bindBrand();
@@ -534,15 +550,8 @@ function render() {
       if (err.conflict) render(); else { box.hidden = false; box.textContent = err.message; }
     } finally { if (btn.isConnected) btn.disabled = false; }
   };
-  $('#w-logout')?.addEventListener('click', async () => {
-    if (!(await confirmDialog('Putuskan WhatsApp?', 'Putuskan nomor WhatsApp ini dan tampilkan QR baru? Bot tidak akan membalas sampai nomor terhubung lagi.', { okText: 'Putuskan', danger: true }))) return;
-    try { await send('/api/wa/logout'); pollWA(); } catch (err) { toast(err.message, true); }
-  });
   pollWA();
 }
-
-/** Mode Convia hanya mungkin dari data/.env lama; UI tidak menawarkannya, tetapi tombol QR/logout tetap disembunyikan bila aktif. */
-const isConvia = () => getSettings()?.waProvider === 'convia';
 
 /* ====================================================================
    Balasan AI, Kuota AI, Pemakaian AI
@@ -799,18 +808,11 @@ async function pollWA() {
   let s;
   try { s = await api('/api/wa/status'); } catch { return; }
   if (!$('#w-label')) return;
-  // 'misconfigured' (Convia tanpa key/secret) belum ada di waStatusView: tampilkan jelas, bukan "tidak tersedia".
-  const b = s.status === 'misconfigured' ? { icon: 'x-circle', label: 'KONFIGURASI BELUM LENGKAP', tone: 'text-red-800' } : waStatusView(s.status);
+  const b = waStatusView(s.status);
   $('#w-label').innerHTML = `${icon(b.icon)} ${b.label}`;
   $('#w-label').className = 'font-bold inline-flex items-center gap-1 ' + b.tone;
   $('#w-number').hidden = !s.number;
   $('#w-number').textContent = s.number ? 'Nomor terhubung: +' + s.number : '';
   $('#w-error').hidden = !s.error;
   $('#w-error').textContent = s.error ? 'Error: ' + s.error : '';
-  const showQr = s.status === 'qr' && s.qr;
-  $('#w-qr').hidden = !showQr;
-  $('#w-qr').classList.toggle('flex', !!showQr);
-  if (showQr && s.qr !== lastQr) { $('#w-img').src = s.qr; lastQr = s.qr; }
-  const lo = $('#w-logout');
-  if (lo) lo.hidden = s.status !== 'connected' || isConvia(); // mode Convia tidak punya QR/logout
 }
