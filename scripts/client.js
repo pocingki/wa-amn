@@ -88,7 +88,7 @@ export const portIsFree = (port) =>
     srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(true)));
   });
 
-export function renderEnv({ slug, name, tagline, color, port, dataDir, keywordsFile, dataKey, user, hash, tz, domain }) {
+export function renderEnv({ slug, name, tagline, color, port, dataDir, keywordsFile, dataKey, user, hash, tz, domain, webhookToken = '' }) {
   const lines = [
     `# Instance client "${slug}" - dibuat oleh scripts/client.js. Jangan commit file ini.`,
     `CLIENT_ID=${slug}`,
@@ -110,6 +110,11 @@ export function renderEnv({ slug, name, tagline, color, port, dataDir, keywordsF
     '',
     '# Kunci enkripsi data. HILANG = data tidak bisa dibuka. Simpan salinan terpisah dari backup.',
     `DATA_KEY=${dataKey}`,
+    '',
+    '# WhatsApp lewat Watzap WABA (docs/INTEGRASI-WATZAP.md). Isi API key, lalu daftarkan webhook:',
+    `#   ${domain ? `https://${domain}` : '<PUBLIC_URL>'}/webhooks/watzap/<WATZAP_WEBHOOK_TOKEN>`,
+    'WATZAP_API_KEY=',
+    `WATZAP_WEBHOOK_TOKEN=${webhookToken}`,
     '',
   ];
   return lines.join('\n');
@@ -201,7 +206,8 @@ export async function createClient(slug, opt = {}, { isFree = portIsFree, hashPa
   fs.chmodSync(dir, 0o700);
   fs.copyFileSync(path.join(CODE_DIR, 'config', 'keywords.json'), keywordsFile);
   const envFile = path.join(dir, '.env');
-  fs.writeFileSync(envFile, renderEnv({ slug, name, tagline, color, port, dataDir, keywordsFile, dataKey, user, hash, tz, domain }), { mode: 0o600 });
+  const webhookToken = crypto.randomBytes(24).toString('base64url');
+  fs.writeFileSync(envFile, renderEnv({ slug, name, tagline, color, port, dataDir, keywordsFile, dataKey, user, hash, tz, domain, webhookToken }), { mode: 0o600 });
   let nginxFile = null;
   if (domain) {
     nginxFile = path.join(dir, 'nginx.conf');
@@ -232,9 +238,9 @@ async function cmdNew(pos, opt) {
           `  2. DNS      : arahkan A record ${r.domain} ke IP server ini`,
           `  3. nginx    : sudo ln -s ${r.nginxFile} /etc/nginx/sites-enabled/amnan-${r.slug}.conf && sudo nginx -t && sudo systemctl reload nginx`,
           `  4. HTTPS    : sudo certbot --nginx -d ${r.domain}`,
-          '  5. Buka dashboard, login, lalu pindai QR WhatsApp dengan nomor milik client',
+          '  5. Isi WATZAP_API_KEY + WATZAP_WEBHOOK_TOKEN di .env client, restart, daftarkan webhook https://<domain>/webhooks/watzap/<token> di Watzap',
         ]
-      : ['  2. Buka dashboard (butuh nginx + domain bila diakses dari luar server), login, pindai QR WhatsApp']),
+      : ['  2. Isi WATZAP_API_KEY + WATZAP_WEBHOOK_TOKEN di .env client, restart, lalu daftarkan webhook (butuh nginx + domain HTTPS)']),
     '',
   ];
   console.log(out.join('\n'));

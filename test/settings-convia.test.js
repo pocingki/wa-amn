@@ -27,27 +27,28 @@ async function call(method, p, { role = 'admin', body, headers = {} } = {}) {
   return out;
 }
 
-// 1. default 'baileys'; publicView: convia belum dikonfigurasi, tanpa nilai env
+// 1. default 'watzap'; publicView: convia/watzap belum dikonfigurasi, tanpa nilai env
 {
-  assert.equal(s.DEFAULTS.waProvider, 'baileys');
-  assert.equal(s.get().waProvider, 'baileys');
+  assert.equal(s.DEFAULTS.waProvider, 'watzap');
+  assert.equal(s.get().waProvider, 'watzap');
   const v = s.publicView(s.get());
-  assert.equal(v.waProvider, 'baileys');
+  assert.equal(v.waProvider, 'watzap');
   assert.deepEqual(v.convia, { configured: false, webhookPath: '/webhooks/convia', publicUrl: '', envOverride: '' });
+  assert.deepEqual(v.watzap, { configured: false, webhookPath: '/webhooks/watzap/', publicUrl: '' });
 }
 
 // 2. nilai tidak valid ditolak (VALIDATION) dan tidak mengubah apa pun; riwayat tidak bertambah
 {
   const v0 = s.get().version;
-  for (const bad of ['whatsapp', '', 'BAILEYS', null, 1, true, ['convia'], { a: 1 }]) {
+  for (const bad of ['whatsapp', '', 'baileys', 'BAILEYS', null, 1, true, ['convia'], { a: 1 }]) {
     assert.throws(() => s.update({ waProvider: bad }), (e) => e.code === 'VALIDATION', JSON.stringify(bad));
   }
   assert.equal(s.get().version, v0);
-  assert.equal(s.get().waProvider, 'baileys');
+  assert.equal(s.get().waProvider, 'watzap');
   const r = await call('PUT', '/api/settings', { body: { waProvider: 'telegram' } });
   assert.equal(r.code, 400);
   assert.match(r.body.error, /tidak valid/);
-  assert.equal(s.get().waProvider, 'baileys');
+  assert.equal(s.get().waProvider, 'watzap');
 }
 
 // 3. agent tidak boleh mengubah (403); GET oleh agent tetap memuat waProvider + convia (tanpa notify)
@@ -55,11 +56,11 @@ async function call(method, p, { role = 'admin', body, headers = {} } = {}) {
   const v0 = s.get().version;
   const r = await call('PUT', '/api/settings', { role: 'agent', body: { waProvider: 'convia' } });
   assert.equal(r.code, 403);
-  assert.equal(s.get().waProvider, 'baileys');
+  assert.equal(s.get().waProvider, 'watzap');
   assert.equal(s.get().version, v0);
   const g = await call('GET', '/api/settings', { role: 'agent' });
   assert.equal(g.code, 200);
-  assert.equal(g.body.waProvider, 'baileys');
+  assert.equal(g.body.waProvider, 'watzap');
   assert.equal(typeof g.body.convia.configured, 'boolean');
   assert.equal('notify' in g.body, false);
 }
@@ -76,7 +77,7 @@ async function call(method, p, { role = 'admin', body, headers = {} } = {}) {
   assert.notEqual(r.body.restartRequired, true);
   r = await call('PUT', '/api/settings', { body: { brandName: 'Lain' } }); // kunci lain
   assert.notEqual(r.body.restartRequired, true);
-  r = await call('PUT', '/api/settings', { body: { waProvider: 'baileys' } }); // kembali
+  r = await call('PUT', '/api/settings', { body: { waProvider: 'watzap' } }); // kembali
   assert.equal(r.body.restartRequired, true);
   const g = await call('GET', '/api/settings'); // GET tidak membawa restartRequired
   assert.equal('restartRequired' in g.body, false);
@@ -128,7 +129,7 @@ async function call(method, p, { role = 'admin', body, headers = {} } = {}) {
 {
   await call('PUT', '/api/settings', { body: { waProvider: 'convia' } });
   const vConvia = s.get().version;
-  await call('PUT', '/api/settings', { body: { waProvider: 'baileys' } });
+  await call('PUT', '/api/settings', { body: { waProvider: 'watzap' } });
   // simulasikan snapshot lama (sebelum fitur ini): hapus waProvider dari riwayat
   const hp = path.join(process.env.DATA_DIR, 'settings.history.json');
   const hist = JSON.parse(fs.readFileSync(hp, 'utf8'));
@@ -137,8 +138,8 @@ async function call(method, p, { role = 'admin', body, headers = {} } = {}) {
   fs.writeFileSync(hp, JSON.stringify(hist));
   let r = await call('POST', '/api/settings/restore', { body: { version: old.version } });
   assert.equal(r.code, 200);
-  assert.ok(['baileys', 'convia'].includes(r.body.waProvider)); // tetap valid, tidak hilang
-  await call('PUT', '/api/settings', { body: { waProvider: 'baileys' } });
+  assert.ok(['watzap', 'convia'].includes(r.body.waProvider)); // tetap valid, tidak hilang
+  await call('PUT', '/api/settings', { body: { waProvider: 'watzap' } });
   r = await call('POST', '/api/settings/restore', { body: { version: vConvia } }); // snapshot yang berisi convia
   assert.equal(r.code, 200);
   assert.equal(r.body.waProvider, 'convia');
@@ -154,20 +155,26 @@ async function call(method, p, { role = 'admin', body, headers = {} } = {}) {
   const code = "const s = await import('./src/settings.js'); console.log(JSON.stringify([s.get().waProvider, s.get().version]));";
   const out = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, DATA_DIR: dir }, encoding: 'utf8' });
   assert.equal(out.status, 0, out.stderr);
-  assert.deepEqual(JSON.parse(out.stdout.trim()), ['baileys', 3]);
+  assert.deepEqual(JSON.parse(out.stdout.trim()), ['watzap', 3]);
+  // berkas lama dengan 'baileys' (sudah dihapus) -> dialihkan ke watzap
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ version: 4, waProvider: 'baileys' }));
+  const out2 = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, DATA_DIR: dir }, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(out2.stdout.trim()), ['watzap', 4]);
 }
 
 // 9. frontend (fungsi murni): pilihan koneksi + alamat webhook
 {
-  assert.deepEqual(pengaturan.buildWaProviderPatch('convia', { waProvider: 'baileys' }), { patch: { waProvider: 'convia' }, changed: true, errors: [] });
-  assert.equal(pengaturan.buildWaProviderPatch('baileys', {}).changed, false); // bawaan = baileys
-  assert.equal(pengaturan.buildWaProviderPatch('baileys', { waProvider: 'baileys' }).changed, false);
+  assert.deepEqual(pengaturan.buildWaProviderPatch('convia', { waProvider: 'watzap' }), { patch: { waProvider: 'convia' }, changed: true, errors: [] });
+  assert.equal(pengaturan.buildWaProviderPatch('watzap', {}).changed, false); // bawaan = watzap
+  assert.equal(pengaturan.buildWaProviderPatch('watzap', { waProvider: 'baileys' }).changed, false); // nilai lama = bawaan
+  assert.equal(pengaturan.buildWaProviderPatch('baileys', {}).patch, null); // sudah dihapus
   const bad = pengaturan.buildWaProviderPatch('x', {});
   assert.equal(bad.patch, null);
   assert.equal(bad.errors[0].field, 'waProvider');
   assert.deepEqual(pengaturan.webhookAddress({ webhookPath: '/webhooks/convia', publicUrl: 'https://a.id' }), { url: 'https://a.id/webhooks/convia', complete: true });
   assert.deepEqual(pengaturan.webhookAddress({ webhookPath: '/webhooks/convia', publicUrl: '' }), { url: '/webhooks/convia', complete: false });
   assert.deepEqual(pengaturan.webhookAddress(undefined), { url: '/webhooks/convia', complete: false });
+  assert.deepEqual(pengaturan.webhookAddress({ webhookPath: '/webhooks/watzap/', publicUrl: 'https://a.id/' }, 'watzap'), { url: 'https://a.id/webhooks/watzap/<WATZAP_WEBHOOK_TOKEN>', complete: true });
 }
 
 console.log('settings-convia.test.js OK (MOCK)');

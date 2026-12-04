@@ -10,7 +10,7 @@ import { normalizeHex, checkBase } from '../public/assets/js/brand-color.js';
 const OPENING_LAMA = 'Halo {nama}, selamat datang. Saya {bot}, asisten virtual yang membantu {admin}. Ada yang bisa kami bantu?';
 const MASK = '••••';
 const HISTORY_MAX = 20;
-export const WA_PROVIDERS = ['baileys', 'convia'];
+export const WA_PROVIDERS = ['watzap', 'convia'];
 export const AI_PROVIDERS = ['anthropic', 'openai', 'gemini', 'openai-compatible'];
 export const PHONE_FORMATS = ['digits', 'international'];
 // Batas basis pengetahuan (kontrak [Setting]). "Total" dihitung dari judul + isi semua entri.
@@ -23,6 +23,7 @@ const GREETING_DEFAULT = [
   'selamat pagi', 'selamat siang', 'selamat sore', 'selamat malam', 'pagi', 'siang', 'sore', 'malam', 'p',
 ];
 export const CONVIA_WEBHOOK_PATH = '/webhooks/convia';
+export const WATZAP_WEBHOOK_PATH = '/webhooks/watzap/'; // + WATZAP_WEBHOOK_TOKEN (rahasia, tidak dikirim ke browser)
 
 export const DEFAULTS = {
   // Nama/tagline awal untuk instance baru: diisi dari .env (BRAND_NAME, BRAND_TAGLINE). Setelah
@@ -32,9 +33,9 @@ export const DEFAULTS = {
   // Warna utama brand (#RRGGBB). Kosong = palet biru bawaan. Dari .env: BRAND_COLOR (hanya nilai awal).
   brandColor: normalizeHex(process.env.BRAND_COLOR) && !checkBase(process.env.BRAND_COLOR) ? normalizeHex(process.env.BRAND_COLOR) : '',
   botEnabled: true,
-  // Koneksi WhatsApp: 'baileys' (scan QR, bawaan) | 'convia' (API resmi). Env WA_PROVIDER, bila diisi, menang.
-  // Perubahan baru berlaku setelah server di-restart.
-  waProvider: 'baileys',
+  // Koneksi WhatsApp (API resmi): 'watzap' (bawaan) | 'convia'. Env WA_PROVIDER, bila diisi, menang.
+  // Nilai lama 'baileys' (scan QR, sudah dihapus) dialihkan ke bawaan. Perubahan berlaku setelah restart.
+  waProvider: 'watzap',
   botName: 'Asisten Virtual',
   adminName: 'Admin',
   openingMessage: 'Halo {nama}, selamat datang. Saya {bot}, yang membantu {admin} menjawab pesan Anda. Ada yang bisa kami bantu?',
@@ -293,9 +294,9 @@ function clean(p, base) {
     }
   }
   if ('waProvider' in p) {
-    // enum ketat: hanya string persis 'baileys' | 'convia' (nilai lain ditolak, bukan diam-diam diganti)
+    // enum ketat: hanya string persis 'watzap' | 'convia' (nilai lain ditolak, bukan diam-diam diganti)
     if (typeof p.waProvider !== 'string' || !WA_PROVIDERS.includes(p.waProvider.trim())) {
-      throw err('VALIDATION', "Koneksi WhatsApp tidak valid: pilih 'baileys' atau 'convia'.");
+      throw err('VALIDATION', "Koneksi WhatsApp tidak valid: pilih 'watzap' atau 'convia'.");
     }
     o.waProvider = p.waProvider.trim();
   }
@@ -400,7 +401,7 @@ function normalize(saved) {
   s.greetingWords = Array.isArray(saved.greetingWords) ? cleanGreetingWords(saved.greetingWords) : [...DEFAULTS.greetingWords];
   s.phoneFormat = PHONE_FORMATS.includes(saved.phoneFormat) ? saved.phoneFormat : DEFAULTS.phoneFormat;
   s.requiredFields = cleanRequired(saved.requiredFields, DEFAULTS);
-  if (!WA_PROVIDERS.includes(s.waProvider)) s.waProvider = DEFAULTS.waProvider; // berkas lama/rusak -> bawaan
+  if (!WA_PROVIDERS.includes(s.waProvider)) s.waProvider = DEFAULTS.waProvider; // berkas lama ('baileys')/rusak -> bawaan
   s.version = Number.isInteger(saved.version) && saved.version >= 1 ? saved.version : 1;
   return s;
 }
@@ -479,6 +480,18 @@ function conviaInfo() {
   };
 }
 
+// Info Watzap untuk klien: HANYA boolean/alamat publik. Token webhook TIDAK dikirim (admin melihatnya di .env).
+function watzapInfo() {
+  const env = (k) => String(process.env[k] ?? '').trim();
+  const publicUrl = env('PUBLIC_URL').replace(/\/+$/, '');
+  const token = env('WATZAP_WEBHOOK_TOKEN');
+  return {
+    configured: !!env('WATZAP_API_KEY') && token.length >= 16,
+    webhookPath: WATZAP_WEBHOOK_PATH,
+    publicUrl: /^https?:\/\//i.test(publicUrl) ? publicUrl : '',
+  };
+}
+
 // Salinan aman untuk klien: token Telegram dimasking; status Convia dan kunci AI hanya boolean.
 export function publicView(S) {
   const v = structuredClone(S);
@@ -487,5 +500,6 @@ export function publicView(S) {
   v.waProvider = WA_PROVIDERS.includes(v.waProvider) ? v.waProvider : DEFAULTS.waProvider;
   v.ai.hasKey = hasAiKey(); // hanya boolean: kunci tidak pernah keluar dari server
   v.convia = conviaInfo();
+  v.watzap = watzapInfo();
   return v;
 }

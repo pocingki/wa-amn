@@ -4,14 +4,14 @@ Panduan ini ditujukan untuk client yang menerima laptop/PC dalam kondisi belum d
 
 **Tujuan akhir:**
 1. Client dapat memasang dan menjalankan AMNAN LIVE sendiri di laptop/PC Windows.
-2. Client dapat membuka dashboard, login, menghubungkan WhatsApp melalui QR, dan menguji bot.
+2. Client dapat membuka dashboard, login, menghubungkan WhatsApp lewat API resmi (Watzap atau Convia), dan menguji bot.
 3. Jika kemudian memakai VPS, instalasi yang sudah ada di laptop dipindahkan ke VPS beserta data yang diperlukan. Migrasi ini bukan clone ulang dari GitHub.
 
 > **Cara cepat untuk client:** lihat `docs/PASANG-MANDIRI.md` (pasang Node.js dan Git, `git clone`, lalu klik `Mulai-Amnan.bat`). Warna, logo, dan favicon diatur dari dashboard.
 >
 > **Banyak client dalam satu server?** Lihat `docs/MULTI-CLIENT.md` (satu kode, satu proses dan satu nomor WhatsApp per client; `node scripts/client.js new <slug>`).
 
-> **Penting tentang WhatsApp:** AMNAN LIVE menggunakan Baileys `7.0.0-rc14`, yaitu library tidak resmi dan versi release candidate. WhatsApp dapat membatasi atau memblokir nomor. Gunakan nomor khusus untuk pengujian, hindari pesan massal, dan pahami risiko operasionalnya. Alternatif integrasi resmi dibahas di `docs/MIGRASI-CLOUD-API.md`.
+> **Penting tentang WhatsApp:** AMNAN LIVE hanya memakai WhatsApp Business API resmi lewat **Watzap** (bawaan, `docs/INTEGRASI-WATZAP.md`) atau **Convia** (`docs/INTEGRASI-CONVIA.md`). Koneksi Baileys (scan QR) sudah dihapus. Pesan bebas hanya bisa dikirim dalam 24 jam sejak pesan terakhir customer.
 
 ---
 
@@ -29,15 +29,15 @@ Panduan ini ditujukan untuk client yang menerima laptop/PC dalam kondisi belum d
 | PowerShell / Windows Terminal | Mengetik perintah instalasi | Ya |
 | Visual Studio Code | Membuka/mengedit `.env` dan file proyek | Disarankan, bukan syarat menjalankan |
 | WinSCP | Mengirim source code dan data dari Windows ke VPS melalui SFTP | Hanya saat migrasi |
-| WhatsApp di ponsel | Memindai QR untuk menautkan perangkat | Ya untuk menghubungkan WhatsApp |
+| Akun Watzap (WABA) atau Convia | Koneksi WhatsApp Business API resmi | Ya untuk menghubungkan WhatsApp |
 
 Aplikasi juga memakai:
-- **Baileys** untuk koneksi WhatsApp.
+- **Watzap / Convia** (WhatsApp Business API resmi) untuk koneksi WhatsApp.
 - **SQLite** melalui `better-sqlite3` untuk penyimpanan data.
 - **Tailwind CSS** untuk membangun file CSS frontend.
 - **PM2** atau systemd untuk pengelolaan proses di VPS (PM2 disediakan dalam konfigurasi proyek).
 
-Client tidak perlu mengunduh Baileys, SQLite, atau Tailwind satu per satu. Paket-paket tersebut dipasang oleh npm dari konfigurasi proyek.
+Client tidak perlu mengunduh SQLite atau Tailwind satu per satu. Paket-paket tersebut dipasang oleh npm dari konfigurasi proyek.
 
 ## 1.2 Alur instalasi
 
@@ -56,7 +56,7 @@ Laptop Windows baru
        ├─ Build Tailwind CSS
        ├─ Jalankan server AMNAN LIVE
        ├─ Buka dashboard di browser
-       └─ Scan QR WhatsApp
+       └─ Isi kunci Watzap/Convia di .env + daftarkan webhook
 ```
 
 ## 1.3 Spesifikasi dan persiapan perangkat
@@ -439,21 +439,15 @@ Jika dashboard tidak terbuka:
 - Pastikan tidak ada aplikasi lain yang memakai port tersebut.
 - Periksa pesan error di terminal.
 
-## 5.3 Hubungkan WhatsApp dengan QR
+## 5.3 Hubungkan WhatsApp (Watzap atau Convia)
 
-1. Pastikan ponsel yang berisi nomor WhatsApp tersedia.
-2. Buka WhatsApp di ponsel.
-3. Buka menu **Perangkat tertaut / Linked devices**.
-4. Pilih **Tautkan perangkat / Link a device**.
-5. Jika diminta, verifikasi sidik jari, PIN, atau kunci layar.
-6. Pada dashboard AMNAN LIVE, buka halaman **Pesan/Percakapan** sesuai menu yang tersedia.
-7. Tunggu QR muncul.
-8. Arahkan kamera pemindai WhatsApp ke QR pada layar laptop.
-9. Tunggu sampai status koneksi di dashboard berubah menjadi terhubung.
+1. Siapkan akun Watzap dengan WhatsApp Business API (WABA) tersambung (atau akun Convia).
+2. Isi `.env`: `WATZAP_API_KEY`, `WATZAP_WEBHOOK_TOKEN` (acak, minimal 16 karakter), dan `PUBLIC_URL`. Untuk Convia, isi `WA_PROVIDER=convia` dan `CONVIA_*`.
+3. Restart server.
+4. Daftarkan alamat webhook `https://domain-anda/webhooks/watzap/<WATZAP_WEBHOOK_TOKEN>` di Watzap. Langkah lengkapnya ada di `docs/INTEGRASI-WATZAP.md`.
+5. Buka **Pengaturan → WhatsApp** dan pastikan status **TERHUBUNG**. Bila tertulis **KONFIGURASI BELUM LENGKAP**, baca pesan galatnya: isinya nama env yang belum diisi.
 
-Jika QR belum muncul, tunggu sekitar 10–30 detik dan periksa log terminal.
-
-**Keamanan sesi:** folder `data/auth` atau lokasi auth yang ditetapkan aplikasi menyimpan sesi WhatsApp. Siapa pun yang mendapatkan folder ini dapat berpotensi mengambil alih sesi. Jangan mengirim atau mengunggah folder tersebut.
+Webhook butuh alamat HTTPS publik (reverse proxy atau tunnel). Server tetap mendengarkan `127.0.0.1`.
 
 ## 5.4 Tes dashboard dan bot sebelum dipakai customer
 
@@ -896,9 +890,9 @@ Periksa satu per satu:
 - [ ] Pesan uji dapat diterima dan dibalas.
 - [ ] Backup VPS berhasil dibuat.
 
-Jika sesi WhatsApp yang disalin masih valid, QR mungkin tidak perlu dipindai ulang. Jika WhatsApp meminta tautan ulang atau sesi tidak valid, tautkan kembali melalui QR dari dashboard VPS.
+Setelah pindah ke VPS, daftarkan ulang alamat webhook Watzap/Convia ke domain VPS.
 
-**Setelah VPS dinyatakan normal, VPS menjadi server utama. Jangan menyalakan kembali AMNAN LIVE di laptop menggunakan sesi WhatsApp yang sama.** Simpan backup laptop sampai VPS stabil.
+**Setelah VPS dinyatakan normal, VPS menjadi server utama. Jangan menyalakan kembali AMNAN LIVE di laptop dengan kunci API yang sama.** Simpan backup laptop sampai VPS stabil.
 
 ---
 
@@ -1051,19 +1045,16 @@ npm run build:css
 
 Kemudian refresh browser dengan `Ctrl+F5`.
 
-## 11.9 QR WhatsApp tidak muncul
+## 11.9 Status WhatsApp "KONFIGURASI BELUM LENGKAP"
 
-- Tunggu 10–30 detik setelah server berjalan.
-- Pastikan internet tersedia.
-- Jika status sudah terhubung, QR memang tidak muncul.
-- Pastikan hanya satu proses yang menggunakan sesi tersebut.
-- Periksa log server.
+- Pesan galat di Pengaturan → WhatsApp menyebut nama env yang kurang (mis. `WATZAP_WEBHOOK_TOKEN`).
+- Lengkapi `.env`, lalu restart server.
 
-## 11.10 WhatsApp logout atau terputus
+## 11.10 WhatsApp terputus / pesan tidak masuk
 
-Jika log menunjukkan sesi benar-benar logout, hentikan server. Hapus folder auth hanya jika memang ingin menghubungkan ulang, lalu jalankan server dan scan QR baru.
-
-Jika hanya internet terputus, aplikasi dapat mencoba menyambung kembali.
+- **Terputus dengan pesan "Kunci API Watzap ditolak…":** periksa `WATZAP_API_KEY` dan masa aktif paket Watzap.
+- **Pesan customer tidak masuk:** periksa webhook di Watzap (alamat dan token harus persis), dan pastikan HTTPS publik meneruskan ke server.
+- **Log `[watzap] format webhook belum dikenal`:** kirim baris log itu ke pengembang. Isinya hanya struktur, tanpa isi pesan.
 
 ## 11.11 Bot tidak membalas
 
@@ -1185,7 +1176,7 @@ Skrip tersebut menampilkan bantuan penggunaan untuk menambah agent, mengganti pa
 
 ## C. WhatsApp dan pengujian
 
-- [ ] QR berhasil dipindai.
+- [ ] Kunci Watzap/Convia diisi dan webhook terdaftar.
 - [ ] Status WhatsApp terhubung.
 - [ ] Bot Tester diuji.
 - [ ] Pesan WhatsApp uji diterima.
@@ -1226,7 +1217,7 @@ Skrip tersebut menampilkan bantuan penggunaan untuk menambah agent, mengganti pa
 # Informasi teknis AMNAN LIVE
 
 - Node.js ESM, minimum versi 20; proyek CI menguji Node.js 20 dan 22.
-- Baileys `7.0.0-rc14`.
+- WhatsApp Business API resmi lewat Watzap (bawaan) atau Convia.
 - SQLite melalui `better-sqlite3`.
 - Frontend JavaScript dan Tailwind CSS.
 - Hasil CSS berada di `public/assets/css/tailwind.css`.

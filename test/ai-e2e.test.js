@@ -690,26 +690,26 @@ test('[MOCK] agent: bisa melihat pemakaian, tidak bisa mengubah kunci/uji/pengat
   assert.equal((await usage()).month.limit, before0.month.limit, 'kuota tidak berubah');
 });
 
-// ================================================================ 8. UI: API resmi disembunyikan, backend lama tetap jalan
-test('[MOCK] UI Pengaturan tidak menawarkan pilihan API resmi; backend Convia tetap aktif', async () => {
+// ================================================================ 8. UI: pilihan koneksi hanya API resmi (Watzap/Convia), tanpa QR Baileys
+test('[MOCK] UI Pengaturan menawarkan Watzap dan Convia, tanpa QR/Baileys; backend Convia tetap aktif', async () => {
   const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   const assets = ['pengaturan.js', 'integrasi.js', 'tester.js', 'percakapan.js', 'pesan.js', 'crm.js'].map((f) => `/assets/js/pages/${f}`);
   const sources = [{ name: '/', text: (await c.get('/')).text }, { name: '/assets/js/lib.js', text: (await c.get('/assets/js/lib.js')).text }];
   for (const a of assets) sources.push({ name: a, text: (await c.get(a)).text });
   const pengaturan = sources.find((s) => s.name.endsWith('pengaturan.js'));
   assert.ok(pengaturan.text.length > 1000, 'pengaturan.js harus terlayani');
+  const pt = stripComments(pengaturan.text);
+  assert.match(pt, /WA_PROVIDER_VALUES = \['watzap', 'convia'\]/);
+  assert.match(pt, /name="waProvider"/);
   for (const s of sources) {
     const t = stripComments(s.text);
-    assert.equal(/<option[^>]*convia/i.test(t), false, `${s.name}: opsi Convia tampil`);
-    assert.equal(/value=["']convia["']/i.test(t), false, `${s.name}: value convia di form`);
-    assert.equal(/API resmi/i.test(t), false, `${s.name}: teks "API resmi" tampil`);
-    assert.equal(/name=["']waProvider["']|id=["'][^"']*wa-?provider[^"']*["']/i.test(t), false, `${s.name}: kontrol pemilih penyedia WA`);
+    assert.equal(/baileys/i.test(t), false, `${s.name}: masih menyebut Baileys`);
+    assert.equal(/scan QR|w-qr|Perangkat Tertaut/i.test(t), false, `${s.name}: alur QR masih tampil`);
   }
-  // Backend lama tetap berfungsi: mode convia aktif dan pengaturan waProvider masih dikenali API.
   const st = (await c.get('/api/wa/status')).json;
   assert.equal(st.mode, 'convia');
   assert.equal(st.status, 'connected');
-  assert.ok(['baileys', 'convia'].includes((await c.get('/api/settings')).json.waProvider));
+  assert.ok(['watzap', 'convia'].includes((await c.get('/api/settings')).json.waProvider));
 });
 
 // ================================================================ 9. Aturan bisnis -> Acesio (server palsu)

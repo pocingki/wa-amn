@@ -1,7 +1,7 @@
 // Pesan otomatis agen CRM setelah formulir lengkap:
 //  1. Follow up DP: SATU kali bila DP belum masuk (belum ada bukti bayar, belum Won/Lost).
 //  2. Pengingat booking: H-1 dan hari H untuk customer yang DP-nya lunas (tahap Won), sesuai tanggal/jam booking di data lead.
-// Convia (API resmi): pesan bebas hanya boleh dalam 24 jam sejak pesan terakhir customer. Di luar itu TIDAK dikirim
+// API resmi (Watzap/Convia): pesan bebas hanya boleh dalam 24 jam sejak pesan terakhir customer. Di luar itu TIDAK dikirim
 // (template belum didukung); percakapan ditandai "perlu perhatian" agar admin menindaklanjuti.
 import { agentCfg } from './crm-agent.js';
 import { fill } from './bot-plan.js';
@@ -14,7 +14,8 @@ const lastCustomerAt = (conv) => {
   for (const m of conv.messages || []) if (m.by === 'customer' && m.type !== 'reaction' && m.type !== 'system') t = Math.max(t, m.ts || 0);
   return t;
 };
-const outsideWindow = (conv, S, now) => S.waProvider === 'convia' && now - lastCustomerAt(conv) > WINDOW_MS;
+// Semua koneksi yang tersisa adalah API resmi, jadi batas 24 jam selalu berlaku.
+const outsideWindow = (conv, S, now) => now - lastCustomerAt(conv) > WINDOW_MS;
 
 /** Follow up DP yang jatuh tempo: [{ conv, kind:'followup', index, text, blocked }]. Murni. */
 export function due({ convs, findLead, S, now }) {

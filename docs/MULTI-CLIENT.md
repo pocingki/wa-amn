@@ -31,7 +31,7 @@ Melihat semua client: `node scripts/client.js list --check` (menampilkan port, d
 ## Yang perlu diingat
 
 - **`DATA_KEY` jangan sampai hilang.** Tanpa kunci itu, data terenkripsi tidak bisa dibuka, termasuk dari backup. Simpan salinannya terpisah dari server (pengelola password).
-- **Satu nomor WhatsApp hanya untuk satu proses.** Jangan menaikkan `instances` di pm2 dan jangan memindai QR yang sama di dua instance.
+- **Satu nomor WhatsApp hanya untuk satu proses.** Jangan menaikkan `instances` di pm2 dan jangan memakai kunci Watzap/Convia yang sama di dua instance. Tiap client punya `WATZAP_WEBHOOK_TOKEN` sendiri.
 - **Memperbarui kode untuk semua client:** `cd /opt/amnan-live && git pull && npm ci && npm run build:css && pm2 reload all`. Uji dulu di instance demo.
 - **Backup dan perintah CLI per client** memakai `ENV_FILE`:
   `ENV_FILE=/opt/clients/klinik-a/.env npm run backup` (juga `restore`, `users`, `migrate`).

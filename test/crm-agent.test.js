@@ -157,11 +157,11 @@ test('follow up berhenti: DP lunas (Won), Lost, customer membalas, agen mati', (
   assert.equal(run(conv(), lead(), { ...S, crmAgent: { ...AGENT_DEFAULTS, enabled: false } }).length, 0);
 });
 
-test('Convia: lewat 24 jam dari pesan customer -> tidak dikirim, ditandai', () => {
+test('API resmi (Watzap/Convia): lewat 24 jam dari pesan customer -> tidak dikirim, ditandai', () => {
   const c = conv({ form: { stage: 'done', completedAt: NOW - 25 * 3600_000, followUpsSent: 0 }, messages: [{ by: 'customer', ts: NOW - 26 * 3600_000 }] });
-  const r = run(c, lead(), { ...S, waProvider: 'convia' });
-  assert.equal(r[0].blocked, 'convia_window');
-  assert.equal(run(c, lead(), { ...S, waProvider: 'baileys' })[0].blocked, null);
+  for (const waProvider of ['convia', 'watzap']) assert.equal(run(c, lead(), { ...S, waProvider })[0].blocked, 'convia_window', waProvider);
+  const fresh = conv({ form: { stage: 'done', completedAt: NOW - 5 * 3600_000, followUpsSent: 0 }, messages: [{ by: 'customer', ts: NOW - 6 * 3600_000 }] });
+  assert.equal(run(fresh, lead(), { ...S, waProvider: 'watzap' })[0].blocked, null); // masih dalam 24 jam
 });
 
 test('Pengaturan: patch Agen CRM valid dan menolak jeda tidak masuk akal', async () => {

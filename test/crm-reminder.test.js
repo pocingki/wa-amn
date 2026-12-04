@@ -33,10 +33,11 @@ test('booking diubah admin ke tanggal lain: pengingat dihitung ulang; booking di
   assert.equal(run(c, won({ data: { booking_day: '2026-11-27', booking_time: '10:00' } }), '2026-11-26T12:00:00')[0].kind, 'h1');
 });
 
-test('Convia lewat 24 jam: tidak dikirim, ditandai perlu perhatian sekali; Baileys dikirim dan dicatat', async () => {
+test('API resmi lewat 24 jam: tidak dikirim, ditandai perlu perhatian sekali; dalam 24 jam dikirim dan dicatat', async () => {
   const sent = [], emitted = [];
-  const mk = (provider) => {
+  const mk = (provider, fresh = false) => {
     const c = conv();
+    if (fresh) c.messages.push({ by: 'customer', ts: at('2026-11-24T08:00:00') }); // customer chat 1 jam lalu
     const convs = { _all: () => [c], addMessage: (cc, by, text, ts) => { const m = { by, text, ts }; cc.messages.push(m); return m; }, save() {} };
     const now = at('2026-11-24T09:05:00');
     const r = createRunner({ convs, findLead: () => won(), getSettings: () => ({ ...S, waProvider: provider }), send: async (j, t) => (sent.push(t), { waId: 'w' }), now: () => now, emit: (...a) => emitted.push(a) });
@@ -44,6 +45,6 @@ test('Convia lewat 24 jam: tidak dikirim, ditandai perlu perhatian sekali; Baile
   };
   const a = mk('convia'); await a.r.tick(); await a.r.tick();
   assert.equal(sent.length, 0); assert.equal(a.c.needsAttention, true); assert.match(a.c.attentionReason, /24 jam/); assert.equal(a.c.reminders.h1 > 0, true);
-  const b = mk('baileys'); await b.r.tick(); await b.r.tick();
+  const b = mk('watzap', true); await b.r.tick(); await b.r.tick();
   assert.equal(sent.length, 1, 'terkirim sekali walau tick berulang'); assert.equal(b.c.reminders.day, '2026-11-25');
 });

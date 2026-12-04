@@ -1,5 +1,6 @@
 // Server dashboard amnan-live: HTTP, login/sesi, header keamanan, file statis, API (src/routes.js)
 // dan siklus hidup proses (shutdown rapi, penanganan galat tak tertangkap).
+import { recordModeOn, recordWebhook } from './src/wa-watzap-recorder.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -76,9 +77,16 @@ if (process.env.DISABLE_WA !== '1') {
   }
 }
 
-// Webhook Convia hanya aktif di mode convia (selain itu 404). Mode convia yang belum lengkap tetap
+// Webhook hanya aktif untuk provider yang dipilih (selain itu 404). Mode yang belum lengkap tetap
 // mendaftarkan rute dan menjawab 503 dari handler, supaya kegagalan konfigurasi terlihat jelas.
 const conviaWebhookOn = waMod?.mode === 'convia' && typeof waMod.handleWebhook === 'function';
+const watzapWebhookOn = waMod?.mode === 'watzap' && typeof waMod.handleWebhook === 'function';
+const WATZAP_WEBHOOK_RE = /^\/webhooks\/watzap\/([^/]{1,200})$/;
+// Mode rekam sementara (WATZAP_WEBHOOK_RECORD=1): simpan payload asli ke data/watzap-rekaman/, tanpa diproses bot.
+const watzapRecordOn = recordModeOn();
+const watzapRecordSecret = String(process.env.WATZAP_WEBHOOK_TOKEN ?? '').trim();
+// Token webhook ada di path: jangan pernah tercetak di log.
+const redactUrl = (u) => String(u).replace(/(\/webhooks\/watzap\/)[^/?#]*/, '$1[token]');
 
 await initRoutes();
 
@@ -184,6 +192,35 @@ async function handleConviaWebhook(req, res) {
   return sendJSON(res, status, out?.body ?? {});
 }
 
+// POST /webhooks/watzap/<token>: tanpa sesi/CSRF; dilindungi token rahasia di path (Watzap tidak menandatangani body).
+async function handleWatzapWebhook(req, res, token) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return sendJSON(res, 405, { error: 'Metode tidak diizinkan' });
+  }
+  const raw = await readRawBuffer(req, WEBHOOK_BODY_LIMIT);
+  if (watzapRecordOn) {
+    try {
+      const r = recordWebhook({ rawBody: raw, headers: req.headers, token, secret: watzapRecordSecret, dir: path.join(process.env.DATA_DIR, 'watzap-rekaman') });
+      if (r.body?.recorded) console.log('[watzap] mode rekam: 1 kiriman webhook disimpan di data/watzap-rekaman/');
+      return sendJSON(res, r.status, r.body);
+    } catch (err) {
+      console.error(`[watzap] mode rekam gagal menyimpan (${err?.code || err?.name || 'Error'})`);
+      return sendJSON(res, 500, { error: 'Gagal menyimpan rekaman' });
+    }
+  }
+  let out;
+  try {
+    out = await waMod.handleWebhook(raw, token);
+  } catch (err) {
+    console.error(`[watzap] webhook gagal diproses (${err?.name || 'Error'})`); // tanpa body/header/token
+    return sendJSON(res, 500, { error: 'Gagal memproses webhook' });
+  }
+  const status = Number(out?.status);
+  if (!Number.isInteger(status) || status < 100 || status > 599) return sendJSON(res, 500, { error: 'Gagal memproses webhook' });
+  return sendJSON(res, status, out?.body ?? {});
+}
+
 function sendJSON(res, code, body) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
@@ -205,7 +242,7 @@ function sendError(req, res, err) {
   }
   if (err instanceof URIError) return sendJSON(res, 400, { error: 'Permintaan tidak valid' });
   const id = crypto.randomBytes(4).toString('hex');
-  console.error(`[http] GALAT id=${id} ${req.method} ${String(req.url).slice(0, 200)}`, err);
+  console.error(`[http] GALAT id=${id} ${req.method} ${redactUrl(req.url).slice(0, 200)}`, err);
   sendJSON(res, 500, { error: 'Terjadi kesalahan di server. Sebutkan ID kejadian ini saat melapor.', id });
 }
 
@@ -341,6 +378,13 @@ async function handle(req, res) {
     if (!conviaWebhookOn) return sendJSON(res, 404, { error: 'endpoint tidak ditemukan' });
     return await handleConviaWebhook(req, res);
   }
+  const wz = WATZAP_WEBHOOK_RE.exec(p);
+  if (wz || p === '/webhooks/watzap') {
+    if (!(watzapWebhookOn || watzapRecordOn) || !wz) return sendJSON(res, 404, { error: 'endpoint tidak ditemukan' });
+    let token;
+    try { token = decodeURIComponent(wz[1]); } catch { return sendJSON(res, 404, { error: 'endpoint tidak ditemukan' }); }
+    return await handleWatzapWebhook(req, res, token);
+  }
 
   if (p.startsWith('/api/v1/')) return await handleV1(req, res, url, ip);
 
@@ -456,6 +500,7 @@ async function startAcesioSync() {
 }
 
 server.listen(PORT, BIND_HOST, () => {
+  if (watzapRecordOn) console.warn('[watzap] MODE REKAM AKTIF: webhook Watzap hanya disimpan ke data/watzap-rekaman/ dan TIDAK dibalas bot. Matikan WATZAP_WEBHOOK_RECORD setelah selesai.');
   const shown = BIND_HOST === '0.0.0.0' || BIND_HOST === '::' ? '127.0.0.1' : BIND_HOST;
   console.log(`Dashboard jalan di http://${shown}:${PORT}${process.env.CLIENT_ID ? ` (client: ${process.env.CLIENT_ID})` : ''} (mendengarkan ${BIND_HOST})`);
   waMod?.start?.().catch(console.error);
