@@ -21,7 +21,9 @@ const fake = http.createServer((req, res) => {
   const json = (c, o) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (down) return json(500, {});
   if (u.pathname === '/api/bot/customers') {
-    if (u.searchParams.get('phone') === '6281300000001') return json(200, { customers: [{ id: 1 }, { id: 2 }] }); // satu nomor, dua customer
+    if (u.searchParams.get('phone') === '6281300000001') return json(200, { customers: [{ id: 1 }, { id: 2 }] }); // satu nomor, dua customer (Acesio lama, tanpa visits)
+    // Acesio sekarang: visits = jumlah SESI (2 sesi di hari yang sama = 2), last_visit ISO
+    if (u.searchParams.get('phone') === '6281300000003') return json(200, { customers: [{ id: 3, visits: 2, last_visit: recent.toISOString() }, { id: 4, visits: 1, last_visit: new Date(Date.now() - 10 * DAY).toISOString() }] });
     return json(200, { customers: [] });
   }
   if (u.pathname === '/api/bot/customers/1/history') {
@@ -41,6 +43,9 @@ test('fetchVisitHistory: gabung beberapa customer, hitung per hari, ambil kunjun
   assert.equal(h.visits, 3);
   assert.ok(Math.abs(h.lastVisitAt - (recent.getTime() + 60e3)) < 1000);
   assert.deepEqual(await fetchVisitHistory('6281399999999'), { found: false, visits: 0, lastVisitAt: null });
+  // hitungan Acesio dipakai apa adanya (sesi), dijumlah antar customer; tanpa memanggil riwayat
+  const a = await fetchVisitHistory('6281300000003');
+  assert.deepEqual([a.found, a.visits, a.lastVisitAt], [true, 3, recent.getTime()]);
   down = true;
   assert.equal(await fetchVisitHistory('6281300000001'), null);
   down = false;
