@@ -42,8 +42,11 @@ export async function fetchStatuses(ids, opts) {
 
 /**
  * Riwayat kunjungan customer di Acesio berdasarkan nomor WhatsApp (untuk status Patient/Inactive).
- * Satu nomor bisa dimiliki beberapa customer (mis. keluarga): kunjungan digabung.
- * -> { found, visits (jumlah HARI kunjungan), lastVisitAt (ms) } atau null bila Acesio tidak terjangkau.
+ * Satu nomor bisa dimiliki beberapa customer (mis. keluarga): kunjungan dijumlahkan.
+ * Jumlah kunjungan memakai HITUNGAN ACESIO (customers[].visits = jumlah sesi), sama dengan kiriman kunjungan
+ * dari Acesio (PUT /api/v1/contacts), supaya kedua jalur menghasilkan angka yang sama.
+ * Acesio lama tanpa field visits: cadangan dari riwayat layanan (jumlah hari).
+ * -> { found, visits, lastVisitAt (ms) } atau null bila Acesio tidak terjangkau.
  */
 export async function fetchVisitHistory(phone, opts = {}) {
   const p = String(phone || '').replace(/\D/g, '');
@@ -53,9 +56,16 @@ export async function fetchVisitHistory(phone, opts = {}) {
   if (!c.customers.length) return { found: false, visits: 0, lastVisitAt: null };
   const tz = opts.tz || 'Asia/Jakarta';
   const dayOf = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(ms));
-  const days = new Set();
+  let visits = 0;
   let last = 0;
   for (const cust of c.customers.slice(0, 5)) {
+    if (Number.isFinite(Number(cust?.visits)) && cust.visits !== null && cust.visits !== '') {
+      visits += Math.max(0, Math.floor(Number(cust.visits)));
+      const ms = Date.parse(cust.last_visit);
+      if (Number.isFinite(ms) && ms > last) last = ms;
+      continue;
+    }
+    const days = new Set();
     const h = await get(`/api/bot/customers/${encodeURIComponent(cust.id)}/history`, opts);
     if (!h || !Array.isArray(h.history)) return null; // sebagian gagal: jangan menyimpulkan
     for (const r of h.history) {
@@ -64,6 +74,7 @@ export async function fetchVisitHistory(phone, opts = {}) {
       days.add(dayOf(ms));
       if (ms > last) last = ms;
     }
+    visits += days.size;
   }
-  return { found: true, visits: days.size, lastVisitAt: last || null };
+  return { found: true, visits, lastVisitAt: last || null };
 }
