@@ -10,6 +10,13 @@ import crypto from 'node:crypto';
 import { verifyToken, parseWebhook } from './wa-watzap-webhook.js';
 import { createStatusPoller } from './wa-watzap-status-poller.js';
 
+/** Antrean cek status disimpan di DATA_DIR/watzap-status-queue.json (terenkripsi bila DATA_KEY diisi). */
+async function defaultPollPersist() {
+  const jf = await import('./jsonfile.js');
+  const NAME = 'watzap-status-queue.json';
+  return { load: () => jf.load(NAME, []), save: (rows) => jf.save(NAME, rows) };
+}
+
 const sameSecret = (a, b) => {
   const x = crypto.createHash('sha256').update(String(a ?? '').trim()).digest();
   const y = crypto.createHash('sha256').update(String(b ?? '').trim()).digest();
@@ -102,6 +109,7 @@ export function createWatzapProvider({ apiKey, webhookToken, baseUrl, host = '',
         now, log, tickMs: pollTickMs,
         setIntervalFn: setIntervalFn, clearIntervalFn: clearIntervalFn,
         ...(deps.statusPollScheduleMs ? { scheduleMs: deps.statusPollScheduleMs } : {}),
+        persist: deps.statusPollPersist === undefined ? await defaultPollPersist() : deps.statusPollPersist,
       });
     }
 
@@ -118,6 +126,14 @@ export function createWatzapProvider({ apiKey, webhookToken, baseUrl, host = '',
   }
 
   const init = () => (ready ||= build().catch((e) => { ready = null; throw e; }));
+
+  // Template resmi (di luar 24 jam): pengingat H-1 dan survei. Dikirim langsung lewat API (tanpa simulasi mengetik).
+  async function providerSendTemplate(jid, name, language, parameter) {
+    await init();
+    const res = await api.sendTemplate(phoneFromJid(jid), name, language, parameter);
+    if (res?.messageId) poller?.track(res.messageId, `watzap:${res.messageId}`);
+    return { waId: res?.messageId ? `watzap:${res.messageId}` : undefined };
+  }
 
   async function providerSendText(jid, text) {
     await init();
@@ -207,6 +223,7 @@ export function createWatzapProvider({ apiKey, webhookToken, baseUrl, host = '',
     wa, start, stop, logout, handleWebhook,
     _statusPoller: () => poller, // untuk tes
     sendText: providerSendText,
+    sendTemplate: providerSendTemplate,
     getAdapter: () => ({ provider: 'watzap', sendText: (jid, text) => providerSendText(jid, text), lidToPhone: async () => null }),
   };
 }

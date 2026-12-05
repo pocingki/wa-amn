@@ -79,29 +79,50 @@ test('clientIp: TRUST_PROXY=0 mengabaikan X-Forwarded-For', () => {
   assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '1.2.3.4' })), '203.0.113.9');
 });
 
-test('clientIp: TRUST_PROXY=N mengambil entri ke-N dari kanan', () => {
+test('clientIp: TRUST_PROXY=N mengambil entri ke-N dari kanan (soket dari proxy tepercaya)', () => {
+  const P = '127.0.0.1'; // proxy/tunnel di mesin yang sama
   process.env.TRUST_PROXY = '1';
-  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': 'palsu, 198.51.100.5' })), '198.51.100.5');
-  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '9.9.9.9' })), '9.9.9.9');
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': 'palsu, 198.51.100.5' }, P)), '198.51.100.5');
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '9.9.9.9' }, P)), '9.9.9.9');
   process.env.TRUST_PROXY = '2';
-  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '9.9.9.9, 198.51.100.5, 10.0.0.1' })), '198.51.100.5');
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '9.9.9.9, 198.51.100.5, 10.0.0.1' }, P)), '198.51.100.5');
   // rantai lebih pendek dari jumlah hop: jangan percaya, pakai alamat soket
-  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '9.9.9.9' })), '203.0.113.9');
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '9.9.9.9' }, P)), P);
   // entri bukan IP: pakai soket
   process.env.TRUST_PROXY = '1';
-  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '1.1.1.1, <script>' })), '203.0.113.9');
-  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '1.1.1.1, [2001:db8::1]:443' })), '2001:db8::1');
-  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '1.1.1.1, 198.51.100.5:5555' })), '198.51.100.5');
-  assert.equal(A.clientIp(fakeReq({})), '203.0.113.9');
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '1.1.1.1, <script>' }, P)), P);
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '1.1.1.1, [2001:db8::1]:443' }, P)), '2001:db8::1');
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '1.1.1.1, 198.51.100.5:5555' }, P)), '198.51.100.5');
+  assert.equal(A.clientIp(fakeReq({}, P)), P);
+  // proxy di jaringan Docker/privat juga tepercaya secara bawaan
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '198.51.100.5' }, '172.18.0.2')), '198.51.100.5');
   delete process.env.TRUST_PROXY;
 });
 
-test('isHttps hanya percaya X-Forwarded-Proto bila TRUST_PROXY>0', () => {
-  delete process.env.TRUST_PROXY;
-  assert.equal(A.isHttps(fakeReq({ 'x-forwarded-proto': 'https' })), false);
+test('clientIp/isHttps: koneksi langsung dari IP publik TIDAK dipercaya walau TRUST_PROXY aktif', () => {
   process.env.TRUST_PROXY = '1';
-  assert.equal(A.isHttps(fakeReq({ 'x-forwarded-proto': 'https' })), true);
-  assert.equal(A.isHttps(fakeReq({ 'x-forwarded-proto': 'http' })), false);
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '1.2.3.4' })), '203.0.113.9');
+  assert.equal(A.isHttps(fakeReq({ 'x-forwarded-proto': 'https' })), false);
+  delete process.env.TRUST_PROXY;
+});
+
+test('TRUST_PROXY_FROM mengganti daftar proxy tepercaya', () => {
+  process.env.TRUST_PROXY = '1';
+  process.env.TRUST_PROXY_FROM = '203.0.113.0/24';
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '1.2.3.4' })), '1.2.3.4');
+  assert.equal(A.clientIp(fakeReq({ 'x-forwarded-for': '1.2.3.4' }, '127.0.0.1')), '127.0.0.1'); // loopback tidak lagi tepercaya
+  delete process.env.TRUST_PROXY_FROM;
+  delete process.env.TRUST_PROXY;
+});
+
+test('isHttps hanya percaya X-Forwarded-Proto bila TRUST_PROXY>0 dan soket dari proxy tepercaya', () => {
+  const P = '127.0.0.1';
+  delete process.env.TRUST_PROXY;
+  assert.equal(A.isHttps(fakeReq({ 'x-forwarded-proto': 'https' }, P)), false);
+  process.env.TRUST_PROXY = '1';
+  assert.equal(A.isHttps(fakeReq({ 'x-forwarded-proto': 'https' }, P)), true);
+  assert.equal(A.isHttps(fakeReq({ 'x-forwarded-proto': 'http' }, P)), false);
+  assert.equal(A.isHttps(fakeReq({}, P)), false); // akses lokal http biasa tetap jalan tanpa Secure
   delete process.env.TRUST_PROXY;
 });
 

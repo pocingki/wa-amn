@@ -194,6 +194,47 @@ export function trustProxy() {
   return Number.isInteger(n) && n > 0 ? n : 0;
 }
 
+// Alamat yang boleh bertindak sebagai proxy. Bawaan: loopback + jaringan privat (reverse proxy di mesin yang sama,
+// tunnel seperti ngrok/cloudflared, atau proxy di jaringan Docker). Bisa diganti TRUST_PROXY_FROM=ip,ip/cidr,...
+// Koneksi langsung dari alamat publik TIDAK pernah dipercaya walau TRUST_PROXY aktif (header bisa dipalsukan).
+const DEFAULT_PROXY_FROM = ['127.0.0.0/8', '::1/128', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7', 'fe80::/10'];
+let proxyListCache = { raw: null, list: null };
+function proxyBlockList() {
+  const raw = String(process.env.TRUST_PROXY_FROM ?? '').trim();
+  if (proxyListCache.raw === raw && proxyListCache.list) return proxyListCache.list;
+  const list = new net.BlockList();
+  const entries = raw ? raw.split(',').map((x) => x.trim()).filter(Boolean) : DEFAULT_PROXY_FROM;
+  for (const e of entries) {
+    const [addr, bits] = e.split('/');
+    const type = net.isIP(addr) === 6 ? 'ipv6' : net.isIP(addr) === 4 ? 'ipv4' : null;
+    if (!type) { console.warn(`[auth] TRUST_PROXY_FROM: entri tidak valid diabaikan: ${JSON.stringify(e.slice(0, 60))}`); continue; }
+    if (bits === undefined) list.addAddress(addr, type);
+    else list.addSubnet(addr, Number(bits), type);
+  }
+  proxyListCache = { raw, list };
+  return list;
+}
+
+/** Apakah alamat soket ini proxy tepercaya (boleh menentukan IP/protokol klien lewat header)? */
+export function isTrustedProxy(sockIp) {
+  const ip = normalizeIp(sockIp);
+  const v = net.isIP(ip);
+  if (!v) return false;
+  try { return proxyBlockList().check(ip, v === 6 ? 'ipv6' : 'ipv4'); } catch { return false; }
+}
+
+let warnedProxyHeaders = false;
+/** Peringatan sekali: header proxy datang tetapi TRUST_PROXY=0 (semua klien terlihat sebagai IP proxy). */
+function warnUntrustedProxyHeaders(req) {
+  if (warnedProxyHeaders || trustProxy()) return;
+  if (!req.headers['x-forwarded-for'] && !req.headers['x-forwarded-proto']) return;
+  if (!isTrustedProxy(req.socket?.remoteAddress)) return;
+  warnedProxyHeaders = true;
+  console.warn('[auth] PERINGATAN: permintaan datang lewat proxy/tunnel tetapi TRUST_PROXY=0. Semua pengunjung terlihat '
+    + 'sebagai satu IP (batas login bisa mengunci semua admin) dan cookie tidak diberi Secure. Set TRUST_PROXY=1 di .env.');
+}
+export const _resetProxyWarning = () => { warnedProxyHeaders = false; };
+
 export function normalizeIp(raw) {
   let s = String(raw ?? '').trim();
   const br = s.match(/^\[([^\]]+)\](?::\d+)?$/);
@@ -208,11 +249,13 @@ export function normalizeIp(raw) {
  * IP klien. TRUST_PROXY=0 (default): hanya alamat soket, header X-Forwarded-For diabaikan.
  * TRUST_PROXY=N: percaya N proxy di depan server; IP diambil dari entri ke-N dari KANAN
  * (entri kiri bisa dipalsukan klien). Bila rantai lebih pendek dari N, pakai alamat soket.
+ * Header hanya dipercaya bila soket berasal dari proxy tepercaya (isTrustedProxy).
  */
 export function clientIp(req) {
   const sock = normalizeIp(req.socket?.remoteAddress) || 'unknown';
   const n = trustProxy();
-  if (!n) return sock;
+  if (!n) { warnUntrustedProxyHeaders(req); return sock; }
+  if (!isTrustedProxy(sock)) return sock; // koneksi langsung dari luar: header tidak dipercaya
   const raw = req.headers['x-forwarded-for'];
   const list = String(Array.isArray(raw) ? raw.join(',') : raw || '')
     .split(',')
@@ -224,7 +267,7 @@ export function clientIp(req) {
 
 export function isHttps(req) {
   if (req.socket?.encrypted) return true;
-  if (!trustProxy()) return false;
+  if (!trustProxy() || !isTrustedProxy(req.socket?.remoteAddress)) return false;
   return String(req.headers['x-forwarded-proto'] || '').split(',').pop().trim().toLowerCase() === 'https';
 }
 
@@ -319,6 +362,20 @@ const ipLimiter = createLimiter({ free: envInt('LOGIN_IP_MAX_FAILS', 20), baseMs
 const userLimiter = createLimiter({ free: envInt('LOGIN_USER_MAX_FAILS', 100), baseMs: 5_000, maxMs: 60_000 });
 setInterval(() => { limiter.sweep(); ipLimiter.sweep(); userLimiter.sweep(); }, 5 * 60_000).unref();
 
+// IP yang pernah berhasil login per akun (di memori, maks. 20 per akun). Saat akun sedang diserang dari tempat lain
+// (kunci username-saja aktif), IP ini tetap boleh mencoba: penyerang tidak bisa mengunci admin yang sah.
+// Kunci IP+username tetap berlaku untuk IP ini, jadi tebakan dari IP yang sama tetap dibatasi.
+const knownIps = new Map(); // username -> Set(ipKey)
+const rememberIp = (username, ip) => {
+  const u = normName(username).slice(0, 64);
+  let set = knownIps.get(u);
+  if (!set) { set = new Set(); knownIps.set(u, set); }
+  set.delete(ipKey(ip)); set.add(ipKey(ip));
+  while (set.size > 20) set.delete(set.values().next().value);
+};
+export const isKnownIp = (username, ip) => !!knownIps.get(normName(username).slice(0, 64))?.has(ipKey(ip));
+export const _resetKnownIps = () => knownIps.clear();
+
 export const limitKeys = (ip, username) => {
   const u = normName(username).slice(0, 64);
   return { both: [`ip:${ipKey(ip)}|u:${u}`], ip: [`ip:${ipKey(ip)}`], user: [`u:${u}`] };
@@ -332,7 +389,9 @@ const logName = (s) => JSON.stringify(String(s ?? '').slice(0, 64));
  */
 export async function login(ip, username, password, via) {
   const keys = limitKeys(ip, username);
-  const wait = Math.max(limiter.check(keys.both), ipLimiter.check(keys.ip), userLimiter.check(keys.user));
+  try { sessionMap(); } catch { /* sesi rusak: lanjut tanpa IP dikenal */ }
+  const known = isKnownIp(username, ip);
+  const wait = Math.max(limiter.check(keys.both), ipLimiter.check(keys.ip), known ? 0 : userLimiter.check(keys.user));
   if (wait) return { ok: false, status: 429, retryAfter: wait };
 
   const u = getUser(username);
@@ -344,10 +403,12 @@ export async function login(ip, username, password, via) {
   }
   if (good) {
     limiter.reset(keys.both); // kunci IP-saja tidak direset agar tidak bisa dipakai menghapus hitungan
+    rememberIp(username, ip);
     return { ok: true, user: { name: u.name, role: u.role } };
   }
 
-  const lock = Math.max(limiter.fail(keys.both), ipLimiter.fail(keys.ip), userLimiter.fail(keys.user));
+  // Kegagalan dari IP yang dikenal tidak menambah hitungan username-saja (salah ketik admin sendiri tidak ikut mengunci akun).
+  const lock = Math.max(limiter.fail(keys.both), ipLimiter.fail(keys.ip), known ? 0 : userLimiter.fail(keys.user));
   console.warn(`[auth] login GAGAL via=${via} user=${logName(username)} ip=${ip}`);
   audit({ user: normName(username).slice(0, 64) || '-', ip, action: 'login.gagal', detail: { via } });
   if (lock) {
@@ -371,6 +432,8 @@ function sessionMap() {
     const raw = load(SESSIONS_FILE, { sessions: {} });
     sessions = new Map(Object.entries(raw?.sessions && typeof raw.sessions === 'object' ? raw.sessions : {}));
     cleanupSessions();
+    // IP dari sesi yang masih berlaku dianggap "dikenal" (lihat rememberIp), supaya restart tidak menghapusnya.
+    for (const v of sessions.values()) if (v?.user && v?.ip && v.ip !== '-') rememberIp(v.user, v.ip);
   }
   return sessions;
 }

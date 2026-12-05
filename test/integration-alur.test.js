@@ -17,7 +17,7 @@ after(async () => {
 const send = (phone, text, extra = {}) => c.post('/api/tester/send', { phone, text, ...extra });
 
 test('nomor baru: pesan pertama -> lead Cold (bukan Warm), Data Leads New, pembuka bot terkirim', async () => {
-  const r = await send('628120000001', 'Halo kak, saya lihat di Instagram, mau tanya harga');
+  const r = await send('628120000001', 'Halo kak, saya lihat di Instagram');
   assert.equal(r.status, 200, r.text);
   assert.ok(r.json.lead, 'lead harus terbentuk');
   assert.equal(r.json.lead.status, 'Cold Leads');

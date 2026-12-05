@@ -8,17 +8,18 @@ import {
 } from '../lib.js';
 
 let stopPoll = null, stopUsage = null, off = null, offEv = null, canEdit = true, root, brandInfo = null;
-const TAB_LIST = [['umum', 'Umum'], ['whatsapp', 'WhatsApp'], ['ai', 'Balasan AI'], ['agen', 'Agen CRM'], ['integrasi', 'Integrasi'], ['notif', 'Notifikasi & data']];
+const TAB_LIST = [['umum', 'Umum'], ['whatsapp', 'WhatsApp'], ['ai', 'AI'], ['agen', 'Agen CRM'], ['integrasi', 'Integrasi'], ['notif', 'Notifikasi & data']];
 const TAB_KEY = 'amn-pengaturan-tab';
 const SAVE_TABS = ['umum', 'whatsapp', 'notif', 'agen']; // tab yang memakai tombol Simpan pengaturan
 let tab = 'umum';
 let acesio = null, keyState = null, keyEdit = false, usageState = { data: null, error: '' };
+let vKeyState = null, vKeyEdit = false; // kunci AI analisis foto
 
 
 const RANGES = [
   ['botDurationMinutes', 'Batas durasi bot aktif', 0, 10080], ['adminAutoReturnMinutes', 'Bot aktif kembali otomatis', 0, 10080], ['staleMinutes', 'Batas pesan basi', 1, 1440],
   ['fallbackCooldownMinutes', 'Jeda respons default', 0, 1440], ['sendRateLimitPerMinute', 'Batas kirim per menit', 1, 600],
-  ['retentionDays', 'Retensi data', 0, 3650],
+  ['retentionDays', 'Retensi data', 0, 3650], ['inactiveDays', 'Batas hari Inactive', 1, 3650, true],
 ];
 const NOTIFY_RANGE = ['attentionMinutes', 'Menit sebelum pengingat perlu perhatian', 0, 1440];
 
@@ -46,7 +47,7 @@ export function buildSettingsPatch(v, cur = {}) {
     if (raw === '' || !Number.isInteger(n) || n < min || n > max) errors.push({ field: k, msg: `${label} harus bilangan bulat ${min}-${max}.` });
     else target[k] = n;
   };
-  for (const [k, l, a, b] of RANGES) num(k, l, a, b);
+  for (const [k, l, a, b, optional] of RANGES) if (!(optional && v[k] === undefined)) num(k, l, a, b); // optional: kolom tidak ada di form -> tidak diubah
   const n = { ...(cur.notify || {}) };
   for (const k of ['telegramBotToken', 'telegramChatId']) n[k] = String(v[k] ?? '').trim();
   if ((n.telegramBotToken && !n.telegramChatId) || (!n.telegramBotToken && n.telegramChatId)) errors.push({ field: 'telegramChatId', msg: 'Telegram butuh token bot DAN chat ID, atau kosongkan keduanya.' });
@@ -90,6 +91,53 @@ export function buildSettingsPatch(v, cur = {}) {
       reminderH1Time: hhmm('crmH1Time', 'Jam pengingat H-1'), reminderH0Time: hhmm('crmH0Time', 'Jam pengingat hari H'),
       reminderH1Message: clip('crmH1Message', 1000), reminderH0Message: clip('crmH0Message', 1000),
     };
+  }
+  if ('tplForm' in v) { // template Watzap, survei, target KPI (tab Notifikasi & data)
+    const params = (k, label) => {
+      const out = {};
+      for (const line of String(v[k] ?? '').split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t) continue;
+        const i = t.indexOf('=');
+        const key = (i > 0 ? t.slice(0, i) : '').trim();
+        const val = (i > 0 ? t.slice(i + 1) : '').trim();
+        if (!/^[a-z0-9_]{1,60}$/.test(key) || !val) { errors.push({ field: k, msg: `${label}: tulis satu variabel per baris, format nama=nilai (nama huruf kecil/angka/garis bawah).` }); return {}; }
+        out[key] = val;
+      }
+      return out;
+    };
+    const tname = (k, label) => {
+      const n = String(v[k] ?? '').trim();
+      if (n && !/^[a-z0-9_]{1,512}$/.test(n)) errors.push({ field: k, msg: `Nama template ${label} hanya huruf kecil, angka, dan garis bawah (sama persis dengan di Watzap).` });
+      return n;
+    };
+    const lang = (k) => String(v[k] ?? '').trim() || 'id';
+    p.waTemplates = {
+      reminderH1: { name: tname('tplH1Name', 'pengingat H-1'), language: lang('tplH1Lang'), params: params('tplH1Params', 'Variabel template pengingat H-1') },
+      survey: { name: tname('tplSvName', 'survei'), language: lang('tplSvLang'), params: params('tplSvParams', 'Variabel template survei') },
+    };
+    const sv = {};
+    const int = (k, label, min, max, target, key) => {
+      const n = Number(String(v[k] ?? '').trim());
+      if (!Number.isInteger(n) || n < min || n > max) errors.push({ field: k, msg: `${label} harus bilangan bulat ${min}-${max}.` });
+      else target[key] = n;
+    };
+    sv.enabled = v.svEnabled === 'on';
+    int('svDelay', 'Jeda survei setelah kunjungan', 1, 23, sv, 'delayHours');
+    int('svQuietStart', 'Awal jam tenang', 0, 23, sv, 'quietStartHour');
+    int('svQuietEnd', 'Akhir jam tenang', 0, 23, sv, 'quietEndHour');
+    int('svBadCond', 'Batas kondisi buruk', 1, 4, sv, 'badConditionMin');
+    int('svBadSat', 'Batas kepuasan buruk', 1, 5, sv, 'badSatisfactionMax');
+    for (const [k, key] of [['svMessage', 'message'], ['svThanks', 'thanksMessage'], ['svBad', 'badMessage']]) sv[key] = String(v[k] ?? '').trim().slice(0, 1000);
+    p.survey = sv;
+    const kt = {};
+    for (const [k, max] of [['chats', 1e6], ['newPatients', 1e6], ['consultations', 1e6], ['bookings', 1e6], ['bookingConversion', 100], ['attended', 1e6], ['repeatRate', 100], ['revenue', 1e12]]) {
+      const raw = String(v['kpi_' + k] ?? '').replace(/[^0-9.]/g, '');
+      const n = raw === '' ? 0 : Number(raw);
+      if (!Number.isFinite(n) || n < 0 || n > max) errors.push({ field: 'kpi_' + k, msg: `Target KPI harus angka 0-${max}.` });
+      else kt[k] = n;
+    }
+    p.kpiTargets = kt;
   }
   return { patch: p, errors };
 }
@@ -172,6 +220,32 @@ export function buildAiPatch(v, cur = {}) {
   if (!a.quotaExhaustedMessage) errors.push({ field: 'aiQuotaMessage', msg: 'Pesan kuota habis wajib diisi.' });
   a.errorMessage = one(v.aiErrorMessage, AI_LIMITS.message); // kosong = pakai respons default
   return { patch: { ai: a }, errors };
+}
+
+export const AI_VISION_DEFAULTS = { enabled: false, provider: 'anthropic', baseUrl: '', model: '', timeoutMs: 30000 };
+/** Susun patch { aiVision: {...} } dari form AI analisis foto (murni). */
+export function buildAiVisionPatch(v, cur = {}) {
+  const errors = [];
+  const old = { ...AI_VISION_DEFAULTS, ...(cur.aiVision && typeof cur.aiVision === 'object' ? cur.aiVision : {}) };
+  const a = { timeoutMs: old.timeoutMs };
+  a.enabled = v.avEnabled === 'on';
+  const provider = String(v.avProvider ?? '').trim();
+  if (!AI_PROVIDERS.some(([k]) => k === provider)) errors.push({ field: 'avProvider', msg: 'Pilih salah satu penyedia AI analisis foto.' });
+  else a.provider = provider;
+  a.model = String(v.avModel ?? '').replace(/\s+/g, ' ').trim().slice(0, AI_LIMITS.model);
+  if (a.enabled && !a.model) errors.push({ field: 'avModel', msg: 'Isi nama model sebelum mengaktifkan AI analisis foto.' });
+  const base = String(v.avBaseUrl ?? '').trim().slice(0, AI_LIMITS.baseUrl);
+  let baseOk = '';
+  if (base) {
+    try {
+      const u = new URL(base);
+      if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('x');
+      baseOk = base;
+    } catch { baseOk = ''; }
+  }
+  if (a.provider === 'openai-compatible' && !baseOk) errors.push({ field: 'avBaseUrl', msg: 'Alamat dasar wajib diisi untuk OpenAI-compatible, berawalan http:// atau https:// dan tanpa nama pengguna/kata sandi.' });
+  a.baseUrl = baseOk;
+  return { patch: { aiVision: a }, errors };
 }
 
 /** Validasi kunci API sebelum dikirim (murni). Tidak pernah memuat isi kunci di pesan. */
@@ -273,6 +347,7 @@ export async function mount(el) {
   brandInfo = bi;
   canEdit = isAdminRole(me);
   acesio = null; keyState = null; keyEdit = false; usageState = { data: null, error: '' };
+  vKeyState = null; vKeyEdit = false;
   off = onSettingsChange((s, src) => { if (src !== 'save') render(); });
   render();
   offEv = onEvent('wa:status', () => pollWA());
@@ -412,6 +487,10 @@ function render() {
   const A = { ...AI_DEFAULTS, ...(S.ai && typeof S.ai === 'object' ? S.ai : {}) };
   const A_CRM = { enabled: false, askBooking: true, autoSubmit: true, formIntro: '', dpMessage: '', proofMessage: '', dpNotReceivedMessage: '', dpAmount: '', bankAccounts: '', followUpDelaysMinutes: [180], followUpMessages: [''], remindersEnabled: true, reminderH1Time: '09:00', reminderH0Time: '07:00', reminderH1Message: '', reminderH0Message: '', ...(S.crmAgent && typeof S.crmAgent === 'object' ? S.crmAgent : {}) };
   const dis = canEdit ? '' : 'disabled';
+  const TP = { reminderH1: { name: '', language: 'id', params: {}, ...(S.waTemplates?.reminderH1 || {}) }, survey: { name: '', language: 'id', params: {}, ...(S.waTemplates?.survey || {}) } };
+  const SV = { enabled: false, delayHours: 12, quietStartHour: 21, quietEndHour: 8, message: '', thanksMessage: '', badMessage: '', badConditionMin: 3, badSatisfactionMax: 2, ...(S.survey || {}) };
+  const KT = S.kpiTargets || {};
+  const paramText = (o) => Object.entries(o || {}).map(([k, x]) => `${k}=${x}`).join('\n');
   const phoneFmt = PHONE_FORMATS.includes(S.phoneFormat) ? S.phoneFormat : 'digits';
   const num = (name, label, hint, min, max) => field(label, `<input name="${name}" type="number" min="${min}" max="${max}" step="1" class="${INP}" value="${esc(S[name] ?? N[name] ?? '')}" ${dis}>`, hint);
   root.innerHTML = `<h1 class="sr-only">Pengaturan</h1>
@@ -482,6 +561,57 @@ function render() {
       </fieldset>
 
 
+      <input type="hidden" name="tplForm" value="1">
+      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Template WhatsApp (Watzap)</legend>
+        <p class="text-xs text-gray-600">Dipakai bila sudah lewat 24 jam sejak pesan terakhir customer (aturan WhatsApp resmi). Buat template di dashboard Watzap: <b>WABA Official &rarr; Templates</b>, kategori <b>Utility</b>, tunggu disetujui Meta, lalu isi namanya di sini persis sama. Setiap pesan template berbayar. Variabel: satu per baris, <code>nama_variabel=nilai</code>; nilai boleh memakai {nama} {tanggal} {jam} {layanan} {klinik} {admin}.</p>
+        <div class="grid sm:grid-cols-3 gap-3">
+          ${field('Nama template pengingat H-1', `<input name="tplH1Name" class="${INP}" value="${esc(TP.reminderH1.name || '')}" placeholder="pengingat_booking" ${dis}>`)}
+          ${field('Bahasa', `<input name="tplH1Lang" class="${INP}" value="${esc(TP.reminderH1.language || 'id')}" ${dis}>`)}
+          ${field('Variabel', `<textarea name="tplH1Params" rows="3" class="${INP}" placeholder="nama={nama}&#10;tanggal={tanggal}&#10;jam={jam}" ${dis}>${esc(paramText(TP.reminderH1.params))}</textarea>`)}
+        </div>
+        <div class="grid sm:grid-cols-3 gap-3">
+          ${field('Nama template survei', `<input name="tplSvName" class="${INP}" value="${esc(TP.survey.name || '')}" placeholder="survei_kunjungan" ${dis}>`)}
+          ${field('Bahasa', `<input name="tplSvLang" class="${INP}" value="${esc(TP.survey.language || 'id')}" ${dis}>`)}
+          ${field('Variabel', `<textarea name="tplSvParams" rows="3" class="${INP}" placeholder="nama={nama}&#10;klinik={klinik}" ${dis}>${esc(paramText(TP.survey.params))}</textarea>`)}
+        </div>
+        ${canEdit ? `<div class="flex flex-wrap items-end gap-2 bg-gray-50 rounded-lg p-3">
+          <label class="text-sm font-medium">Uji kirim template<select id="tpl-test-kind" class="${INP} mt-1 !w-auto"><option value="reminderH1">Pengingat H-1</option><option value="survey">Survei</option></select></label>
+          <label class="text-sm font-medium">Ke nomor (62...)<input id="tpl-test-phone" inputmode="numeric" class="${INP} mt-1 !w-48" placeholder="62812xxxxxxx"></label>
+          <button type="button" id="tpl-test" class="${BTN_LIGHT}">Kirim uji</button>
+          <p class="text-xs text-gray-500 w-full">Simpan pengaturan dulu. Mengirim 1 pesan template sungguhan (berbayar) dengan nilai contoh.</p>
+          <p id="tpl-test-out" class="text-xs w-full" role="status"></p>
+        </div>` : ''}
+      </fieldset>
+
+      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Terima kasih + survei setelah kunjungan</legend>
+        ${chk('svEnabled', SV.enabled, 'Kirim survei setelah kunjungan', 'Dijadwalkan saat kunjungan tercatat di Acesio. Matikan pesan terima kasih bawaan Acesio (integrasi WhatsApp keluar) agar customer tidak menerima dua pesan.', dis)}
+        <div class="grid sm:grid-cols-3 gap-3">
+          ${field('Kirim setelah (jam)', `<input name="svDelay" type="number" min="1" max="23" class="${INP}" value="${esc(SV.delayHours)}" ${dis}>`, 'Bawaan 12 jam')}
+          ${field('Jam tenang mulai', `<input name="svQuietStart" type="number" min="0" max="23" class="${INP}" value="${esc(SV.quietStartHour)}" ${dis}>`, 'WIB, bawaan 21')}
+          ${field('Jam tenang selesai', `<input name="svQuietEnd" type="number" min="0" max="23" class="${INP}" value="${esc(SV.quietEndHour)}" ${dis}>`, 'Ditunda ke jam ini, bawaan 8')}
+        </div>
+        <p class="text-xs text-gray-600">Tidak pernah dikirim lebih dari 24 jam setelah kunjungan; bila lewat, dibatalkan. Dalam 24 jam sejak pesan terakhir customer dikirim sebagai pesan biasa (gratis), selain itu memakai template survei di atas.</p>
+        ${field('Pesan survei (pesan biasa)', `<textarea name="svMessage" rows="5" maxlength="1000" class="${INP}" ${dis}>${esc(SV.message)}</textarea>`, 'Isi template di Watzap sebaiknya sama. Jawaban: dua angka (kondisi 1-4, kepuasan 1-5), contoh "2 5".')}
+        ${field('Balasan setelah dijawab', `<textarea name="svThanks" rows="2" maxlength="1000" class="${INP}" ${dis}>${esc(SV.thanksMessage)}</textarea>`)}
+        ${field('Balasan bila jawaban buruk', `<textarea name="svBad" rows="2" maxlength="1000" class="${INP}" ${dis}>${esc(SV.badMessage)}</textarea>`)}
+        <div class="grid sm:grid-cols-2 gap-3">
+          ${field('Buruk bila kondisi minimal', `<input name="svBadCond" type="number" min="1" max="4" class="${INP}" value="${esc(SV.badConditionMin)}" ${dis}>`, '3 = sama saja, 4 = memburuk')}
+          ${field('Buruk bila kepuasan maksimal', `<input name="svBadSat" type="number" min="1" max="5" class="${INP}" value="${esc(SV.badSatisfactionMax)}" ${dis}>`, '1-5; bawaan 2')}
+        </div>
+      </fieldset>
+
+      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Target KPI bulanan</legend>
+        <p class="text-xs text-gray-600">0 atau kosong = tanpa target. Tampil di CRM &rarr; KPI Bulanan (hijau tercapai, merah belum).</p>
+        <div class="grid sm:grid-cols-2 gap-3">
+          ${[['chats', 'Chat masuk'], ['newPatients', 'Pasien baru'], ['consultations', 'Konsultasi gratis (WhatsApp)'], ['bookings', 'Booking'], ['bookingConversion', 'Konversi booking (%)'], ['attended', 'Pasien hadir'], ['repeatRate', 'Pasien kembali (%)'], ['revenue', 'Pendapatan lewat WhatsApp (Rp)']]
+            .map(([k, l]) => field(l, `<input name="kpi_${k}" inputmode="decimal" class="${INP}" value="${esc(KT[k] || '')}" ${dis}>`)).join('')}
+        </div>
+      </fieldset>
+
+      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Status pasien (CRM)</legend>
+        ${num('inactiveDays', 'Patient menjadi Inactive setelah (hari tanpa kunjungan)', 'Dihitung dari kunjungan terakhir yang tercatat di Acesio. Bawaan 90 hari.', 1, 3650)}
+      </fieldset>
+
       <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Retensi data</legend>
         ${num('retentionDays', 'Hapus percakapan lama setelah (hari)', '0 = dimatikan (data disimpan selamanya). Bila diisi, percakapan yang lebih lama akan dihapus PERMANEN secara berkala.', 0, 3650)}
       </fieldset>
@@ -523,14 +653,16 @@ function render() {
       ${canEdit ? `<button class="${BTN_DARK}">Simpan pengaturan</button>` : ''}
     </div>
   </form>
-  <div data-panel="ai" hidden>${aiSectionHTML(A, dis)}</div>
+  <div data-panel="ai" hidden>${aiSectionHTML(A, dis)}${aiVisionHTML({ ...AI_VISION_DEFAULTS, ...(S.aiVision || {}) }, dis)}</div>
   ${canEdit ? `<div data-panel="integrasi" hidden>${acesioSectionHTML()}<div id="booking-box" class="mt-6"></div></div>` : ''}
   </div>`;
 
   bindTabs();
   bindBrand();
   bindAi();
+  bindAiVision();
   bindAcesio();
+  bindTemplateTest();
   paintUsage();
   $('#s-form').onsubmit = async (e) => {
     e.preventDefault();
@@ -551,6 +683,24 @@ function render() {
     } finally { if (btn.isConnected) btn.disabled = false; }
   };
   pollWA();
+}
+
+// Uji kirim template (berbayar): konfirmasi dulu, lalu kirim ke satu nomor.
+function bindTemplateTest() {
+  const b = $('#tpl-test');
+  if (!b) return;
+  b.onclick = async () => {
+    const out = $('#tpl-test-out');
+    const kind = $('#tpl-test-kind').value, phone = $('#tpl-test-phone').value.replace(/[^0-9]/g, '');
+    if (!/^62[0-9]{8,13}$/.test(phone)) { out.className = 'text-xs w-full text-red-700'; out.textContent = 'Nomor harus format 62xxxxxxxxxx.'; return; }
+    if (!(await confirmDialog('Kirim template uji?', `Satu pesan template sungguhan (berbayar) akan dikirim ke ${phone}. Lanjutkan?`, { okText: 'Kirim' }))) return;
+    b.disabled = true; out.className = 'text-xs w-full text-gray-600'; out.textContent = 'Mengirim...';
+    try {
+      const r = await send('/api/settings/template-test', { kind, phone }, 'POST');
+      out.className = 'text-xs w-full text-emerald-700'; out.textContent = `Terkirim ke Watzap${r?.waId ? ' (ID ' + r.waId + ')' : ''}. Cek WhatsApp nomor tujuan.`;
+    } catch (e) { out.className = 'text-xs w-full text-red-700'; out.textContent = e.message || 'Gagal mengirim template.'; }
+    finally { b.disabled = false; }
+  };
 }
 
 /* ====================================================================
@@ -577,13 +727,47 @@ function keyBoxHTML() {
   return `${status}<div class="flex gap-2 flex-wrap"><button type="button" id="ai-key-change" class="${BTN_LIGHT}">Ganti</button><button type="button" id="ai-key-del" class="${BTN_LIGHT}">Hapus</button></div>`;
 }
 
+const hasVKey = () => (vKeyState != null ? vKeyState : !!getSettings()?.aiVision?.hasKey);
+/** Kotak kunci AI analisis foto: tulis-saja, terpisah dari kunci balasan chat. */
+function vKeyBoxHTML() {
+  const has = hasVKey();
+  const status = `<p class="text-sm font-medium">Kunci API (AI foto): <span class="font-bold inline-flex items-center gap-1 ${has ? 'text-green-800' : 'text-amber-800'}">${icon(has ? 'ok' : 'info')} ${has ? 'tersimpan' : 'belum ada'}</span></p>`;
+  if (!canEdit) return status;
+  const input = `<div class="flex gap-2 flex-wrap items-center">
+      <input id="aiv-key" type="password" class="${INP} flex-1" style="min-width:8rem" autocomplete="off" spellcheck="false" maxlength="500" placeholder="Tempel kunci API untuk AI foto" aria-label="Kunci API AI analisis foto">
+      <button type="button" id="aiv-key-save" class="${BTN_DARK} shrink-0">Simpan kunci</button>
+      ${has ? `<button type="button" id="aiv-key-cancel" class="${BTN_LIGHT} shrink-0">Batal</button>` : ''}
+    </div>`;
+  if (!has || vKeyEdit) return `${status}${input}<p class="text-xs text-gray-600">Kunci ini terpisah dari kunci balasan chat dan tidak akan ditampilkan lagi.</p>`;
+  return `${status}<div class="flex gap-2 flex-wrap"><button type="button" id="aiv-key-change" class="${BTN_LIGHT}">Ganti</button><button type="button" id="aiv-key-del" class="${BTN_LIGHT}">Hapus</button></div>`;
+}
+
+function aiVisionHTML(V, dis) {
+  const compat = V.provider === 'openai-compatible';
+  return `<form id="aiv-form" class="card space-y-4" style="margin-top:1.5rem" aria-labelledby="aiv-h" novalidate>
+    <div><h2 id="aiv-h" class="font-bold text-lg text-gray-900">AI 2 &middot; Analisis foto (bukti transfer)</h2>
+      <p class="text-sm text-gray-600">Membaca nominal dari gambar bukti transfer saat lead diubah ke Won; hasilnya masuk "Pendapatan lewat WhatsApp" dan KPI. Terpisah dari AI balas chat: boleh memakai penyedia, model, dan kunci yang berbeda. Model wajib mendukung gambar.</p></div>
+    ${chk('avEnabled', V.enabled, 'Aktifkan AI analisis foto', 'Bila nonaktif, admin mengisi nominal manual.', dis)}
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      ${field('Penyedia AI', `<select name="avProvider" id="aiv-provider" class="${INP}" ${dis}>${AI_PROVIDERS.map(([k, l]) => `<option value="${k}" ${V.provider === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
+      ${field('Nama model', `<input name="avModel" class="${INP}" value="${esc(V.model)}" maxlength="${AI_LIMITS.model}" autocomplete="off" spellcheck="false" ${dis}>`, 'Model yang mendukung gambar (vision).')}
+    </div>
+    <div id="aiv-base-wrap" ${compat ? '' : 'hidden'}>${field('Alamat dasar (base URL)', `<input name="avBaseUrl" type="url" class="${INP}" value="${esc(V.baseUrl)}" maxlength="${AI_LIMITS.baseUrl}" placeholder="https://..." autocomplete="off" spellcheck="false" ${dis}>`, 'Wajib untuk OpenAI-compatible.')}</div>
+    <div id="aiv-key-box" class="space-y-2 border border-gray-200 rounded-xl p-3 bg-gray-50">${vKeyBoxHTML()}</div>
+    <p class="text-xs text-gray-600">Hanya gambar bukti transfer yang dikirim ke penyedia ini. Nomor telepon dan nama customer tidak dikirim. Tidak memotong kuota balasan chat.</p>
+    <div id="aiv-err" class="form-error" role="alert" hidden></div>
+    ${canEdit ? `<div class="flex gap-2 flex-wrap items-center"><button class="${BTN_DARK}">Simpan AI analisis foto</button><button type="button" id="aiv-test" class="${BTN_LIGHT}">Uji koneksi + gambar</button><span id="aiv-dirty" class="text-xs text-amber-800" hidden>Uji memakai pengaturan tersimpan. Simpan dulu.</span></div>
+      <div id="aiv-test-result" class="text-sm break-words" role="status" aria-live="polite" hidden></div>` : '<p class="text-xs text-gray-600">Hanya Admin yang dapat mengubah pengaturan AI.</p>'}
+  </form>`;
+}
+
 function aiSectionHTML(A, dis) {
   const num = (name, label, hint, [min, max], val) => field(label, `<input name="${name}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" class="${INP}" value="${esc(val)}" ${dis}>`, hint);
   const compat = A.provider === 'openai-compatible';
   return `<form id="ai-form" class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start" style="margin-top:1.5rem" novalidate>
     <div class="space-y-6 min-w-0">
       <section class="card space-y-4" aria-labelledby="ai-h">
-        <div><h2 id="ai-h" class="font-bold text-lg text-gray-900">Balasan AI</h2><p class="text-sm text-gray-600">Menjawab pertanyaan customer dari basis pengetahuan (diatur di halaman Pesan). Bila nonaktif, bot memakai respons default.</p></div>
+        <div><h2 id="ai-h" class="font-bold text-lg text-gray-900">AI 1 &middot; Balas chat (basis pengetahuan)</h2><p class="text-sm text-gray-600">Menjawab pertanyaan customer dari basis pengetahuan (diatur di halaman Pesan), menggali keluhan, dan mengenali tanda bahaya. Bila nonaktif, bot memakai respons default.</p></div>
         ${chk('aiEnabled', A.enabled, 'Aktifkan balasan AI', '', dis)}
         ${field('Penyedia AI', `<select name="aiProvider" id="ai-provider" class="${INP}" ${dis}>${AI_PROVIDERS.map(([k, l]) => `<option value="${k}" ${A.provider === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
         <div id="ai-base-wrap" ${compat ? '' : 'hidden'}>${field('Alamat dasar (base URL)', `<input name="aiBaseUrl" type="url" class="${INP}" value="${esc(A.baseUrl)}" maxlength="${AI_LIMITS.baseUrl}" placeholder="https://..." autocomplete="off" spellcheck="false" ${dis}>`, 'Wajib untuk OpenAI-compatible. Jangan menaruh kunci API di alamat.')}</div>
@@ -664,8 +848,8 @@ function paintKeyBox() {
   if (box) box.innerHTML = keyBoxHTML();
 }
 
-function showTest(r) {
-  const el = $('#ai-test-result');
+function showTest(r, sel = '#ai-test-result') {
+  const el = $(sel);
   if (!el) return;
   el.hidden = !r;
   if (!r) return;
@@ -727,6 +911,74 @@ function bindAcesio() {
         paintAcesio(); toast('Kunci Acesio dihapus');
       }
     } catch (err) { toast(err.message, true); btn.disabled = false; }
+  };
+}
+
+function paintVKeyBox() {
+  const box = $('#aiv-key-box');
+  if (box) box.innerHTML = vKeyBoxHTML();
+}
+
+function bindAiVision() {
+  const form = $('#aiv-form');
+  if (!form) return;
+  const sel = $('#aiv-provider');
+  sel.onchange = () => { $('#aiv-base-wrap').hidden = sel.value !== 'openai-compatible'; };
+  if (!canEdit) return;
+  form.addEventListener('input', (e) => { if (e.target.id !== 'aiv-key') $('#aiv-dirty').hidden = false; });
+  const box = $('#aiv-key-box');
+  const saveKey = async () => {
+    const inp = $('#aiv-key');
+    const { key, error } = validateKeyInput(inp?.value);
+    if (error) { toast(error, true); inp?.focus(); return; }
+    $('#aiv-key-save').disabled = true;
+    inp.value = '';
+    try {
+      const res = await send('/api/ai/vision/key', { key }, 'PUT');
+      vKeyState = res?.hasKey !== false; vKeyEdit = false;
+      toast('Kunci AI analisis foto tersimpan');
+    } catch (err) { toast(err.message, true); }
+    paintVKeyBox();
+  };
+  box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.id === 'aiv-key') { e.preventDefault(); saveKey(); } };
+  box.onclick = async (e) => {
+    const id = e.target.closest('button')?.id;
+    if (id === 'aiv-key-save') await saveKey();
+    else if (id === 'aiv-key-change') { vKeyEdit = true; paintVKeyBox(); $('#aiv-key')?.focus(); }
+    else if (id === 'aiv-key-cancel') { vKeyEdit = false; paintVKeyBox(); }
+    else if (id === 'aiv-key-del') {
+      if (!(await confirmDialog('Hapus kunci AI analisis foto?', 'Nominal bukti transfer tidak dibaca otomatis sampai kunci baru disimpan; admin mengisi manual.', { okText: 'Hapus', danger: true }))) return;
+      try {
+        const res = await api('/api/ai/vision/key', { method: 'DELETE' });
+        vKeyState = res?.hasKey === true; vKeyEdit = false;
+        toast('Kunci AI analisis foto dihapus');
+      } catch (err) { toast(err.message, true); }
+      paintVKeyBox();
+    }
+  };
+  $('#aiv-test').onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const out = $('#aiv-test-result');
+    out.hidden = false; out.className = 'text-sm text-gray-700'; out.textContent = 'Menguji koneksi dan pengiriman gambar...';
+    try { showTest(await send('/api/ai/vision/test', {}), '#aiv-test-result'); } catch (err) { showTest({ ok: false, message: err.message }, '#aiv-test-result'); }
+    btn.disabled = false;
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const { patch, errors } = buildAiVisionPatch(Object.fromEntries(new FormData(form)), getSettings());
+    const err = $('#aiv-err');
+    err.hidden = !errors.length;
+    err.innerHTML = errors.map((x) => esc(x.msg)).join('<br>');
+    if (errors.length) { form.elements[errors[0].field]?.focus(); return; }
+    const btn = form.querySelector('button:not([type=button])');
+    btn.disabled = true;
+    try {
+      await saveSettings(patch, { message: 'Pengaturan AI analisis foto tersimpan' });
+      render();
+    } catch (ex) {
+      if (ex.conflict) render(); else { err.hidden = false; err.textContent = ex.message; }
+    } finally { if (btn.isConnected) btn.disabled = false; }
   };
 }
 

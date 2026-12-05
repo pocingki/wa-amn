@@ -15,7 +15,15 @@ services:
       - "127.0.0.1:8080:8080"
     volumes:
       - amnan-data:/data
+      # Salinan kedua backup di disk/mount lain (lihat docs/BACKUP-RESTORE.md). Aktifkan dan isi BACKUP_COPY_DIR=/backup-copy di .env:
+      # - /mnt/cadangan-amnan:/backup-copy
     stop_grace_period: 15s
+    # Rotasi log: maksimal 5 berkas x 10 MB agar disk tidak penuh.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s

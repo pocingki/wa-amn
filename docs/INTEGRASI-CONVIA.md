@@ -2,7 +2,7 @@
 
 Status: kode terpasang dan lolos uji **MOCK** (server Convia palsu). **Belum pernah diuji dengan Convia nyata** (lihat `docs/E2E-CONVIA.md`).
 
-Mode ini adalah alternatif dari Baileys (QR). Hanya satu mode aktif per proses. Bawaan tetap Baileys; tidak ada yang berubah bila Anda tidak mengaktifkan Convia.
+Mode ini adalah alternatif dari Watzap (bawaan). Hanya satu mode aktif per proses. (Catatan: Baileys/scan QR sudah dihapus; penyebutan Baileys di bawah adalah konteks historis.)
 
 > Sumber fakta: angka batas laju, biaya, jendela 24 jam, BSUID, dan coexistence di bawah berasal dari brief rencana Convia yang diberikan ke sesi ini. Bagian "Fakta baru" dari rencana tersebut **tidak terlampir** pada sesi S7, jadi daftar pertanyaan terbuka di bawah disusun dari hal yang memang belum diketahui. Cocokkan dengan bagian "Fakta baru" asli sebelum dianggap lengkap.
 

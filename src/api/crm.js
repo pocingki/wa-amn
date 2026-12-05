@@ -2,6 +2,8 @@
 // Dipanggil dispatcher: handle(req, res, url, ctx) -> true bila sudah menangani.
 // Fungsi baru milik F1 (src/leads.js) dipanggil lewat namespace agar modul ini tetap termuat
 // walau ekspornya belum ada; bila hilang, endpoint terkait menjawab 501.
+import { sanitizeComplaint, complaintText } from '../complaint.js';
+import { adminRevenue, captureRevenue } from '../revenue.js';
 import { createHash, randomUUID } from 'node:crypto';
 import * as store from '../store.js';
 import * as C from '../conversations.js';
@@ -11,6 +13,7 @@ import { getLink as getAcesioLink } from '../acesio-link.js';
 import * as events from '../events.js';
 import { agentCfg } from '../crm-agent.js';
 import { parseDay, parseTime, todayYmd } from '../crm-form.js';
+import { listUsers } from '../auth.js';
 
 const DEFAULT_TZ = 'Asia/Jakarta';
 const SORTS = ['createdAt', 'lastContactAt', 'name', 'status', 'platform'];
@@ -165,6 +168,18 @@ const detailView = (l, today = dayKey(Date.now(), getTz())) => {
   return { ...n, ...derive(n, today), acesioReadiness: acesioReadiness(n) };
 };
 
+// ---------- penanggung jawab (Tugas Saya) ----------
+/** Nama pengguna yang bisa ditugasi (admin + agen). */
+function assigneeNames() {
+  try { return listUsers().map((u) => u.name); } catch { return []; }
+}
+/** Jumlah lead aktif (tidak diblokir, belum Lost) yang ditugaskan ke pengguna ini. */
+function myOpenTasks(name) {
+  const n = String(name || '').toLowerCase();
+  if (!n) return 0;
+  return store.all().filter((l) => !l.blocked && l.hotStage !== 'Lost' && String(l.assignee || '').toLowerCase() === n).length;
+}
+
 // ---------- query daftar ----------
 function parseQuery(sp, tz) {
   const sort = sp.get('sort') || 'lastContactAt';
@@ -175,7 +190,12 @@ function parseQuery(sp, tz) {
   return {
     q: (sp.get('q') || '').trim().toLowerCase(),
     status: sp.get('status') || '', platform: sp.get('platform') || '', dataType: sp.get('dataType') || '',
+    // Keluhan: 'none' = belum diketahui, 'any' = sudah ada, lainnya = kategori (tidak peka huruf besar/kecil).
+    complaint: (sp.get('complaint') || '').trim().toLowerCase().slice(0, 60),
+    survey: sp.get('survey') || '',
     awaiting: sp.get('awaiting') === '1', overdue: sp.get('overdue') === '1', blocked: sp.get('blocked') === '1',
+    // Penanggung jawab: 'me' = pengguna yang login, 'none' = belum ditugaskan, lainnya = nama pengguna.
+    assignee: (sp.get('assignee') || '').trim().toLowerCase().slice(0, 64),
     sort, dir,
     page: intOr(sp.get('page'), 1),
     pageSize: Math.min(100, intOr(sp.get('pageSize'), 25)),
@@ -191,8 +211,18 @@ function select(o) {
     if (o.status && it.status !== o.status) continue;
     if (o.platform && it.platform !== o.platform) continue;
     if (o.dataType && it.dataType !== o.dataType) continue;
+    if (o.complaint) {
+      const cat = String(it.complaint?.category || '').toLowerCase();
+      const has = !!(it.complaint && (it.complaint.category || it.complaint.story));
+      if (o.complaint === 'none' ? has : o.complaint === 'any' ? !has : cat !== o.complaint) continue;
+    }
+    if (o.survey === 'answered' && !it.survey?.answeredAt) continue;
+    if (o.survey === 'bad' && !it.survey?.bad) continue;
+    if (o.survey === 'pending' && !(it.survey && !it.survey.answeredAt && it.survey.sentAt)) continue;
     if (o.awaiting && !it.awaitingReply) continue;
     if (o.overdue && !it.followUpOverdue) continue;
+    if (o.assignee === 'none' && it.assignee) continue;
+    if (o.assignee && o.assignee !== 'none' && String(it.assignee || '').toLowerCase() !== o.assignee) continue;
     if (o.q && ![it.name, it.phone, it.keyword].some((v) => String(v ?? '').toLowerCase().includes(o.q))) continue;
     items.push(it);
   }
@@ -221,6 +251,16 @@ function sendCached(req, res, body) {
   res.end(text);
 }
 
+// ---------- pendapatan (AI membaca nominal bukti transfer setelah Won) ----------
+async function readRevenueLater(id, ctx) {
+  const deps = ctx.revenueDeps || await (async () => {
+    const [prov, sec, media] = await Promise.all([import('../ai-providers.js'), import('../ai-secret.js'), import('../media.js')]);
+    return { chat: prov.chat, getKey: sec.getVisionKey, getMedia: media.getMedia };
+  })();
+  const r = await captureRevenue(id, { leads: store, convs: C, getSettings: settings.get, ...deps });
+  if (r) ctx.audit?.('lead.revenue_read', { id, status: r.status || (r.amount != null ? 'done' : 'none') });
+}
+
 // ---------- statistik ----------
 export function computeStats(period, tz, now = Date.now()) {
   const r = periodRange(period, now, tz);
@@ -229,7 +269,7 @@ export function computeStats(period, tz, now = Date.now()) {
   const cohort = live.filter((l) => inR(l.createdAt, r.from, r.to));
   const prevTotal = live.filter((l) => inR(l.createdAt, r.prevFrom, r.prevTo)).length;
 
-  const entered = { 'Cold Leads': 0, 'Warm Leads': 0, 'Hot Leads': 0 };
+  const entered = { 'Cold Leads': 0, 'Warm Leads': 0, 'Hot Leads': 0, Patient: 0, Inactive: 0 };
   for (const l of live) {
     const hist = Array.isArray(l.statusHistory) && l.statusHistory.length ? l.statusHistory : [{ status: l.status, ts: l.createdAt }];
     const seen = new Set();
@@ -245,7 +285,8 @@ export function computeStats(period, tz, now = Date.now()) {
 
   return {
     period, from: r.from, to: r.to, fromDate: dayKey(r.from, tz), toDate: dayKey(r.to - 1, tz),
-    total, cold: entered['Cold Leads'], warm: entered['Warm Leads'], hot: entered['Hot Leads'],
+    total, cold: entered['Cold Leads'], warm: entered['Warm Leads'], hot: entered['Hot Leads'], patient: entered.Patient, inactive: entered.Inactive,
+    patientNow: live.filter((l) => l.status === 'Patient').length, inactiveNow: live.filter((l) => l.status === 'Inactive').length,
     cohortHotRate: total ? Math.round((nowHot / total) * 1000) / 10 : 0,
     prevTotal, deltaPct: prevTotal ? Math.round(((total - prevTotal) / prevTotal) * 1000) / 10 : null,
     funnel: [{ label: 'Semua lead', value: total }, { label: 'Warm + Hot', value: warmUp }, { label: 'Hot', value: nowHot }],
@@ -264,14 +305,17 @@ const cell = (v, guard = true) => {
 function buildCSV(items, tz) {
   let labels = {};
   try { labels = Object.fromEntries((settings.get().requiredFields || []).map((f) => [f.id, f.label])); } catch { /* pakai id */ }
-  const head = ['Nama', 'No WA', 'Sumber', 'Keyword', 'Status', 'Data Leads', 'Tanggal Masuk', 'Kontak Terakhir', 'Follow-up', 'Data Wajib', 'Catatan'];
+  const head = ['Nama', 'No WA', 'Sumber', 'Keyword', 'Status', 'Kunjungan', 'Kunjungan Terakhir', 'Keluhan Kategori', 'Keluhan Cerita', 'Keluhan Lama', 'Survei Kondisi', 'Survei Kepuasan', 'Survei Perlu Perhatian', 'Pendapatan WA', 'Tanggal Masuk', 'Kontak Terakhir', 'Follow-up', 'Data Wajib', 'Catatan'];
   const lines = items.map((l) => {
     const full = store.all().find((x) => x.id === l.id);
     const notes = (Array.isArray(full?.notes) ? full.notes : []).map((n) => `${n.by}: ${n.text}`).join(' | ');
     const fu = l.followUpDate ? l.followUpDate + (l.followUpNote ? ` (${l.followUpNote})` : '') : '';
     const phone = String(l.phone ?? '');
     return [
-      cell(l.name), cell(phone, !/^\+?\d+$/.test(phone)), cell(l.platform), cell(l.keyword), cell(l.status), cell(l.dataType),
+      cell(l.name), cell(phone, !/^\+?\d+$/.test(phone)), cell(l.platform), cell(l.keyword), cell(l.status), cell(Number(l.visitCount) || 0, false), cell(l.lastVisitAt ? stamp(l.lastVisitAt, tz) : '', false),
+      cell(l.complaint?.category || ''), cell(l.complaint?.story || ''), cell(l.complaint?.duration || ''),
+      cell(l.survey?.answeredAt ? l.survey.condition : '', false), cell(l.survey?.answeredAt ? l.survey.satisfaction : '', false), cell(l.survey?.answeredAt ? (l.survey.bad ? 'Ya' : 'Tidak') : ''),
+      cell(Number.isFinite(l.revenue?.amount) ? l.revenue.amount : '', false),
       cell(stamp(l.createdAt, tz), false), cell(stamp(l.lastContactAt, tz), false), cell(fu, !/^\d{4}-/.test(fu)),
       cell(Object.entries(l.data || {}).map(([k, v]) => `${labels[k] || (k.charAt(0).toUpperCase() + k.slice(1))}: ${v}`).join('; ')), cell(notes),
     ].join(',');
@@ -289,8 +333,34 @@ function validDate(s) {
 
 // ---------- handler utama ----------
 // ---------- pengajuan ke Acesio (satu lead; dipakai tombol per lead dan "Ajukan semua") ----------
+/**
+ * Pilihan isi pengajuan. Identitas (nama, nomor, referensi/platform) SELALU dikirim karena wajib bagi Acesio.
+ * sel.fields: daftar kunci `data` yang dikirim (undefined = semua kolom yang terisi; [] = tidak ada).
+ * sel.includeNote: kirim catatan follow-up + pesan awal (bawaan true).
+ * -> { data, note, fields } | { error }
+ */
+export function pickAcesioPayload(l, sel = {}) {
+  const all = isObj(l.data) ? l.data : {};
+  const filled = Object.keys(all).filter((k) => all[k] !== undefined && all[k] !== null && String(all[k]).trim() !== '');
+  let fields = filled;
+  if (sel.fields !== undefined) {
+    if (!Array.isArray(sel.fields) || sel.fields.some((k) => typeof k !== 'string')) return { error: 'Pilihan kolom tidak valid' };
+    const unknown = sel.fields.filter((k) => !filled.includes(k));
+    if (unknown.length) return { error: `Kolom tidak ada atau kosong: ${unknown.slice(0, 5).join(', ')}` };
+    fields = [...new Set(sel.fields)];
+  }
+  if (sel.includeNote !== undefined && typeof sel.includeNote !== 'boolean') return { error: 'Pilihan catatan tidak valid' };
+  const data = Object.fromEntries(fields.map((k) => [k, all[k]]));
+  const note = sel.includeNote === false ? '' : [
+    complaintText(l.complaint) ? `[Keluhan] ${complaintText(l.complaint)}` : '',
+    l.followUpNote ? `[Follow-up] ${l.followUpNote}` : '',
+    l.firstMessage ? `[Pesan Awal] ${l.firstMessage}` : '',
+  ].filter(Boolean).join('\n');
+  return { data, note, fields };
+}
+
 /** Mengirim satu lead ke Acesio. Mengembalikan { status, body } (tidak menulis respons HTTP sendiri). */
-async function submitToAcesio(cur, ctx) {
+async function submitToAcesio(cur, ctx, sel = {}) {
   const send = (status, body) => ({ status, body });
   const fail = (status, msg) => send(status, { error: msg });
   const l = norm(cur);
@@ -311,6 +381,9 @@ async function submitToAcesio(cur, ctx) {
   if (!acesioKey) return fail(503, 'Integrasi Acesio belum dikonfigurasi: isi alamat dan kunci Acesio di Pengaturan (atau ACESIO_BOT_KEY di .env).');
   if (acesioInflight.has(l.id)) return fail(409, 'Pengiriman ke Acesio untuk lead ini masih berjalan. Tunggu hasilnya.');
 
+  const picked = pickAcesioPayload(l, sel);
+  if (picked.error) return fail(400, picked.error);
+  const selection = sel.fields !== undefined || sel.includeNote !== undefined ? 'dipilih' : (sel.mode || 'semua');
   const cid = randomUUID(); // correlation ID: dikirim ke Acesio, dicatat di log, audit, dan respons
   const timeoutMs = Math.min(60000, Math.max(1000, Number(process.env.ACESIO_TIMEOUT_MS) || 10000));
   const payload = {
@@ -318,11 +391,8 @@ async function submitToAcesio(cur, ctx) {
     phone: canonPhone(l.phone) || String(l.phone).replace(/\D/g, ''),
     platform: String(l.referensi).trim().slice(0, REFERENSI_MAX), // apa adanya; normalisasi (mis. 'fb') urusan Acesio
     keyword: String(l.keyword || '').slice(0, KEYWORD_MAX),
-    note: [
-      l.followUpNote ? `[Follow-up] ${l.followUpNote}` : '',
-      l.firstMessage ? `[Pesan Awal] ${l.firstMessage}` : '',
-    ].filter(Boolean).join('\n'),
-    data: l.data || {},
+    note: picked.note,
+    data: picked.data,
     wa_lead_id: l.id,
   };
 
@@ -373,13 +443,13 @@ async function submitToAcesio(cur, ctx) {
     ? { acesioStatus: 'sent', acesioReplayed: l.acesioStatus === 'sent' ? l.acesioReplayed === true : true }
     : { acesioStatus: 'sent', acesioReplayed: false, acesioSentAt: at };
   try {
-    updated = store.update(id, { ...done, acesioLastError: null, acesioLastAttemptAt: at }) || l;
+    updated = store.update(id, { ...done, acesioLastError: null, acesioLastAttemptAt: at, acesioSentFields: picked.fields, acesioSentNote: !!picked.note, acesioSelection: selection }) || l;
   } catch (e) {
     // Acesio SUDAH menerima data. Jangan melapor gagal (memicu kirim ulang ganda); beri peringatan.
     warning = 'Data diterima Acesio tetapi status pengiriman gagal disimpan di CRM.';
     acesioLog({ cid, evt: 'status_save_failed', error: String(e?.message || e).slice(0, 120) });
   }
-  ctx.audit('lead.send_to_acesio', { id, cid, phone: l.phone, name: l.name, acesioId: out.acesioId, http: out.http, ms, replayed: out.replayed === true });
+  ctx.audit('lead.send_to_acesio', { id, cid, phone: l.phone, name: l.name, acesioId: out.acesioId, http: out.http, ms, replayed: out.replayed === true, kolom: picked.fields, catatan: !!picked.note, pilihan: selection });
   return send(200, {
     ok: true, cid, ...(out.replayed ? { replayed: true } : {}), ...(warning ? { warning } : {}), lead: detailView(updated),
     message: out.replayed ? 'Sudah ada di Acesio (tidak diperbarui)' : 'Data customer berhasil dikirim ke Acesio',
@@ -413,7 +483,7 @@ export async function autoSubmitLead(id, audit = () => {}) {
     flagLead(cur, `Pengajuan otomatis ke Acesio tertunda: ${rd.missing.map((k) => MISSING_SHORT[k] || k).join(', ')} belum lengkap. Lengkapi lalu ajukan.`);
     return { status: 400, body: { missing: rd.missing } };
   }
-  const r = await submitToAcesio(store.all().find((l) => l.id === id) || cur, { audit });
+  const r = await submitToAcesio(store.all().find((l) => l.id === id) || cur, { audit }, { mode: 'otomatis' });
   if (r.status !== 200) flagLead(cur, `Pengajuan otomatis ke Acesio gagal: ${r.body?.error || 'tidak diketahui'}. Dicoba ulang otomatis; atau ajukan manual.`);
   return r;
 }
@@ -472,6 +542,7 @@ export async function handle(req, res, url, ctx) {
       const tz = getTz();
       const o = parseQuery(url.searchParams, tz);
       if (o.error) return fail(400, o.error);
+      if (o.assignee === 'me') o.assignee = String(ctx.user?.name || '').toLowerCase() || 'none';
       const items = select(o);
       const pages = Math.max(1, Math.ceil(items.length / o.pageSize));
       const page = Math.min(o.page, pages);
@@ -479,6 +550,8 @@ export async function handle(req, res, url, ctx) {
       sendCached(req, res, {
         leads: items.slice((page - 1) * o.pageSize, page * o.pageSize), total: items.length, page, pageSize: o.pageSize,
         statuses: store.STATUSES, dataTypes: store.DATA_TYPES, hotStages: store.HOT_STAGES, platforms, tz,
+        complaintCategories: [...new Set(store.all().map((l) => String(l.complaint?.category || '').trim()).filter(Boolean))].sort().slice(0, 100),
+        assignees: assigneeNames(), myTasks: myOpenTasks(ctx.user?.name),
       });
       return true;
     }
@@ -490,11 +563,21 @@ export async function handle(req, res, url, ctx) {
       return send(200, computeStats(period, getTz()));
     }
 
+    // KPI bulanan vs target (Pengaturan). ?month=YYYY-MM, bawaan bulan berjalan (WIB).
+    if (p === '/api/leads/kpi') {
+      if (m !== 'GET') return notAllowed();
+      const { computeKpi } = await import('../kpi.js');
+      const month = url.searchParams.get('month') || '';
+      if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return fail(400, 'Bulan tidak valid (format YYYY-MM)');
+      return send(200, computeKpi({ leads: store.all(), convs: C.peekAll(), targets: settings.get().kpiTargets || {}, month }));
+    }
+
     if (p === '/api/leads/export.csv') {
       if (m !== 'GET') return notAllowed();
       const tz = getTz();
       const o = parseQuery(url.searchParams, tz);
       if (o.error) return fail(400, o.error);
+      if (o.assignee === 'me') o.assignee = String(ctx.user?.name || '').toLowerCase() || 'none';
       const items = select(o);
       const csv = buildCSV(items, tz);
       ctx.audit('lead.export', { count: items.length });
@@ -580,6 +663,10 @@ export async function handle(req, res, url, ctx) {
           if (k === 'platform' && !v) return fail(400, 'Sumber tidak boleh kosong');
           patch[k] = v; fields.push(k);
         }
+        if ('complaint' in b) {
+          try { patch.complaint = sanitizeComplaint(b.complaint); } catch (e) { return fail(400, e.message); }
+          fields.push('keluhan');
+        }
         if ('referensi' in b) {
           if (typeof b.referensi !== 'string') return fail(400, 'Field referensi harus berupa teks');
           const v = b.referensi.replace(/\s+/g, ' ').trim();
@@ -622,6 +709,18 @@ export async function handle(req, res, url, ctx) {
           }
           patch.data = data; fields.push('booking');
         }
+        if ('assignee' in b) {
+          // Hanya admin yang menugaskan/mengganti penanggung jawab. null/'' = lepaskan tugas.
+          if (ctx.user?.role !== 'admin') return fail(403, 'Hanya admin yang dapat menugaskan lead');
+          if (b.assignee !== null && typeof b.assignee !== 'string') return fail(400, 'Field assignee harus berupa nama pengguna atau null');
+          const want = String(b.assignee ?? '').trim();
+          if (want) {
+            const u = assigneeNames().find((x) => x.toLowerCase() === want.toLowerCase());
+            if (!u) return fail(400, 'Pengguna untuk penugasan tidak ditemukan');
+            if (String(cur.assignee || '') !== u) Object.assign(patch, { assignee: u, assignedAt: now, assignedBy: who });
+          } else if (cur.assignee) Object.assign(patch, { assignee: null, assignedAt: now, assignedBy: who });
+          fields.push('assignee');
+        }
         const reset = truthy(b.resetAuto), confirmHot = truthy(b.confirmHot);
         if (reset && confirmHot) return fail(400, 'resetAuto dan confirmHot tidak bisa dipakai bersamaan');
 
@@ -656,6 +755,7 @@ export async function handle(req, res, url, ctx) {
             if (hs !== null && !store.HOT_STAGES.includes(hs)) return fail(400, 'Tahap Hot Lead tidak valid');
             patch.hotStage = hs;
             fields.push('hotStage');
+            if (hs === 'Won' && cur.hotStage !== 'Won' && !cur.wonAt) patch.wonAt = Date.now(); // KPI booking + tanggal pendapatan
             if (hs === 'Won') {
               // nama kosong dipulihkan dari nama WhatsApp; nama yang sudah ada (termasuk hasil edit admin) tidak ditimpa
               const wa = String(cur.waName ?? '').trim();
@@ -666,11 +766,17 @@ export async function handle(req, res, url, ctx) {
             }
           }
         }
+        if ('revenueAmount' in b) {
+          if (b.revenueAmount !== null && typeof b.revenueAmount !== 'number') return fail(400, 'Nominal pendapatan harus angka');
+          try { patch.revenue = adminRevenue({ ...cur, ...patch }, b.revenueAmount, ctx.user?.name || '', Date.now()); } catch (e) { return fail(400, e.message); }
+          fields.push('pendapatan');
+        }
         if (!fields.length) return fail(400, 'Tidak ada field yang bisa diubah');
         const wasWon = cur.hotStage === 'Won'; // cur adalah objek yang sama dengan lead di store: baca sebelum update
         const lead = store.update(id, patch);
-        ctx.audit('lead.update', { id, fields });
+        ctx.audit('lead.update', { id, fields, ...('assignee' in patch ? { penanggungJawab: patch.assignee || '-' } : {}) });
         if (patch.hotStage === 'Won' && !wasWon) setImmediate(() => autoSubmitLead(id, ctx.audit).catch(() => {})); // DP lunas -> ajukan otomatis
+        if (patch.hotStage === 'Won' && !wasWon && !patch.revenue) setImmediate(() => readRevenueLater(id, ctx).catch(() => {})); // AI baca nominal bukti transfer
         return send(200, { lead: detailView(lead) });
       }
       return notAllowed();
@@ -751,7 +857,9 @@ export async function handle(req, res, url, ctx) {
     // ----- kirim ke acesio -----
     if (sub === 'send-to-acesio') {
       if (m !== 'POST') return notAllowed();
-      const r = await submitToAcesio(cur, ctx);
+      const b = await readJSON(); // {} = semua kolom terisi; { fields:[...], includeNote:bool } = pilihan admin
+      if (!b) return true;
+      const r = await submitToAcesio(cur, ctx, { fields: b.fields, includeNote: b.includeNote });
       return send(r.status, r.body);
     }
 

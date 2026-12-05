@@ -416,7 +416,58 @@ export function backupDataSnapshot({ force = false, dbFile = null } = {}) {
   secureTree(dest);
   rotateSnapshots();
   console.log(`[db] cadangan data dibuat: ${path.basename(dest)} (DATA_KEY tidak ikut; simpan terpisah)`);
+  copyOffsite(dest, s.dir);
   return dest;
+}
+
+// ---------- salinan kedua (di luar DATA_DIR) ----------
+// BACKUP_COPY_DIR: folder di disk/mesin lain (disk eksternal, folder sinkron cloud, mount NFS/SMB). Setiap snapshot
+// disalin ke <BACKUP_COPY_DIR>/<nama instance>/data-..., dirotasi BACKUP_COPY_KEEP (bawaan 14 salinan).
+// Gagal menyalin TIDAK menggagalkan backup utama; galat dicatat dan tampil di copyStatus().
+let lastCopy = { ok: null, at: null, dest: null, error: null };
+export const copyStatus = () => ({ configured: !!backupCopyRoot().root, ...lastCopy, ...(backupCopyRoot().error ? { configError: backupCopyRoot().error } : {}) });
+
+/** { root, error }: folder salinan kedua yang valid (bukan di dalam DATA_DIR), atau alasan ditolak. */
+export function backupCopyRoot(dataDir = process.env.DATA_DIR || '') {
+  const raw = String(process.env.BACKUP_COPY_DIR || '').trim();
+  if (!raw) return { root: null, error: null };
+  const root = path.resolve(raw);
+  const data = path.resolve(dataDir || '.');
+  const rel = path.relative(data, root);
+  if (!rel || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+    return { root: null, error: 'BACKUP_COPY_DIR berada di dalam DATA_DIR; salinan kedua harus di lokasi lain.' };
+  }
+  return { root, error: null };
+}
+
+function copyOffsite(snapshotDir, dataDir) {
+  const { root, error } = backupCopyRoot(dataDir);
+  if (error) { lastCopy = { ok: false, at: Date.now(), dest: null, error }; console.error(`[db] ${error}`); return null; }
+  if (!root) return null;
+  try {
+    const inst = (process.env.CLIENT_ID || path.basename(path.resolve(dataDir, '..')) || 'amnan').replace(/[^A-Za-z0-9_.-]/g, '_');
+    const base = ensureDir(path.join(root, inst));
+    const dest = path.join(base, path.basename(snapshotDir));
+    const tmp = `${dest}.tmp-${process.pid}`;
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.cpSync(snapshotDir, tmp, { recursive: true });
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.renameSync(tmp, dest);
+    secureTree(dest);
+    const keep = Math.max(1, parseInt(process.env.BACKUP_COPY_KEEP || '14', 10) || 14);
+    const copies = fs.readdirSync(base, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && SNAP_RE.test(e.name))
+      .map((e) => ({ p: path.join(base, e.name), m: fs.statSync(path.join(base, e.name)).mtimeMs }))
+      .sort((a, b) => b.m - a.m);
+    for (const c of copies.slice(keep)) fs.rmSync(c.p, { recursive: true, force: true });
+    lastCopy = { ok: true, at: Date.now(), dest, error: null };
+    console.log(`[db] salinan kedua dibuat: ${dest}`);
+    return dest;
+  } catch (e) {
+    lastCopy = { ok: false, at: Date.now(), dest: null, error: String(e?.code || e?.message || e).slice(0, 160) };
+    console.error(`[db] salinan kedua GAGAL (${lastCopy.error}); cadangan utama tetap ada di DATA_DIR/backups`);
+    return null;
+  }
 }
 
 function scheduleBackups() {
@@ -434,6 +485,9 @@ function scheduleBackups() {
 }
 
 /** Pulihkan dari berkas cadangan (server harus mati). DB saat ini diganti nama, bukan dihapus. */
+/** Lempar error bila berkas database cadangan rusak/tidak bisa dibuka. */
+export function verifyBackup(file) { openFile(file).close(); }
+
 export function restoreBackup(backupFile) {
   const dir = ensureDir(dataDir());
   const file = path.join(dir, 'amnan.db');

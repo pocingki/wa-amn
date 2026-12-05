@@ -127,7 +127,8 @@ function render() {
   <section class="card space-y-5" aria-labelledby="h-msg">
     <div><h2 id="h-msg" class="text-xl font-bold">Pesan Otomatis Bot</h2><p class="text-sm text-gray-600">Semua pesan yang dikirim bot diatur di sini, satu tombol simpan.</p></div>
     <form id="msg-form" class="space-y-4" novalidate>
-      ${field('1. Pesan pembuka', `<textarea name="openingMessage" rows="3" maxlength="2000" class="${INP}" ${dis}>${esc(S.openingMessage)}</textarea>`, 'Sapaan pertama. Dikirim ke nomor baru, dan ke nomor lama bila pesannya berisi salam. ' + VARS)}
+      ${field('1. Pesan pembuka', `<textarea name="openingMessage" rows="5" maxlength="2000" class="${INP}" ${dis}>${esc(S.openingMessage)}</textarea>`, 'Sapaan pertama. Dikirim ke nomor baru, dan ke nomor lama bila pesannya berisi salam. Boleh berisi menu bernomor (1, 2, 3, ...): balasan angka dijawab AI sesuai pilihan menu. ' + VARS)}
+      ${field('Nomor menu "Bicara dengan Admin"', `<input name="menuAdminChoice" inputmode="numeric" maxlength="2" class="${INP} !w-24" value="${esc(S.menuAdminChoice || '')}" ${dis}>`, 'Bila customer membalas angka ini tepat setelah pesan pembuka, percakapan langsung dialihkan ke admin. Kosongkan bila menu tidak punya pilihan admin.')}
       <div class="space-y-2">
         <p class="text-sm font-medium">Kata salam <span class="font-normal text-gray-600">(pemicu pesan pembuka untuk nomor lama)</span></p>
         <div id="g-list" class="flex flex-wrap gap-2">${greetChips(dis)}</div>
@@ -204,7 +205,7 @@ function bind() {
       commit({
         openingMessage: String(v.get('openingMessage') ?? ''), completionMessage: String(v.get('completionMessage') ?? ''),
         handoverMessage: String(v.get('handoverMessage') ?? ''), fallbackMessage: String(v.get('fallbackMessage') ?? ''),
-        greetingWords: [...greet], requiredFields,
+        greetingWords: [...greet], requiredFields, menuAdminChoice: String(v.get('menuAdminChoice') ?? '').trim(),
       });
     } catch (err) { box.textContent = err.message; box.hidden = false; }
   };

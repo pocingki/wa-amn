@@ -439,6 +439,71 @@ test('server nyata (DATA_KEY aktif): admin vs agent, kunci tidak bocor di respon
   }
 });
 
+test('AI analisis foto: konfigurasi dan kunci TERPISAH dari balasan chat; uji koneksi mengirim gambar', async () => {
+  reset();
+  secret.clearVisionKey();
+  delete process.env.AI_VISION_API_KEY;
+  settings.update({
+    ai: { enabled: false, provider: 'openai', model: 'model-chat', baseUrl: '' },
+    aiVision: { enabled: true, provider: 'gemini', model: 'model-foto', baseUrl: '' },
+  }, { by: 'adm' });
+  assert.deepEqual(
+    (({ enabled, provider, model }) => ({ enabled, provider, model }))(settings.get().aiVision),
+    { enabled: true, provider: 'gemini', model: 'model-foto' },
+  );
+  // validasi: aktif tanpa model ditolak; field asing (apiKey) dibuang
+  assert.throws(() => settings.update({ aiVision: { enabled: true, model: '' } }, { by: 'adm' }), (e) => e.code === 'VALIDATION');
+  settings.update({ aiVision: { apiKey: K2 } }, { by: 'adm' });
+  assert.equal('apiKey' in settings.get().aiVision, false);
+
+  secret.setAiKey(K1);
+  const f = fakes();
+  // tanpa kunci AI foto: tidak memakai kunci chat
+  let r = await call(f.handler, 'POST', '/api/ai/vision/test', { body: {} });
+  assert.deepEqual([r.status, r.json.ok, r.json.kind], [200, false, 'auth']);
+  assert.equal(f.calls.test.length, 0);
+
+  // agent tidak boleh menyimpan kunci AI foto
+  r = await call(f.handler, 'PUT', '/api/ai/vision/key', { role: 'agent', body: { key: K2 } });
+  assert.equal(r.status, 403);
+  assert.equal(secret.hasVisionKey(), false);
+
+  r = await call(f.handler, 'PUT', '/api/ai/vision/key', { body: { key: K2 } });
+  assert.deepEqual([r.status, r.json], [200, { hasKey: true }]);
+  assert.ok(!r.text.includes(K2));
+  assert.equal(secret.getVisionKey(), K2);
+  assert.equal(secret.getAiKey(), K1, 'kunci chat tidak berubah');
+  assert.equal(r.audits[0].action, 'ai.vision.key.set');
+
+  r = await call(f.handler, 'POST', '/api/ai/vision/test', { body: {} });
+  assert.equal(r.json.ok, true);
+  assert.match(r.json.message, /menerima gambar/);
+  const v = f.calls.test.at(-1);
+  assert.deepEqual([v.provider, v.model, v.apiKey, v.image?.mime], ['gemini', 'model-foto', K2, 'image/png']);
+  assert.ok(Buffer.from(v.image.data, 'base64').subarray(1, 4).toString() === 'PNG');
+
+  r = await call(f.handler, 'POST', '/api/ai/test', { body: {} });
+  const c = f.calls.test.at(-1);
+  assert.deepEqual([c.provider, c.model, c.apiKey, 'image' in c], ['openai', 'model-chat', K1, false]);
+
+  // model tanpa dukungan gambar -> pesan arahan
+  const bad = aiApi.createHandler({ loadProviders: async () => ({ testConnection: async () => ({ ok: false, kind: 'bad_request', message: 'Permintaan ditolak.' }) }) });
+  r = await call(bad, 'POST', '/api/ai/vision/test', { body: {} });
+  assert.match(r.json.message, /mendukung gambar/);
+
+  // tampilan klien: hanya boolean
+  const pub = JSON.stringify(settings.publicView(settings.get()));
+  assert.equal(settings.publicView(settings.get()).aiVision.hasKey, true);
+  assert.ok(!pub.includes(K2) && !pub.includes(K1));
+  assert.ok(!readIf('settings.json').includes(K2));
+
+  r = await call(f.handler, 'DELETE', '/api/ai/vision/key');
+  assert.deepEqual([r.status, r.json], [200, { hasKey: false }]);
+  assert.equal(secret.getAiKey(), K1, 'hapus kunci foto tidak menghapus kunci chat');
+  assert.ok(!fs.existsSync(file('ai-vision-secret.json')));
+  secret.clearAiKey();
+});
+
 test('tidak ada kunci di log, audit, maupun berkas pengaturan selama seluruh uji', () => {
   for (const s of SECRETS) {
     assert.ok(!logs.some((l) => l.includes(s)), 'log');

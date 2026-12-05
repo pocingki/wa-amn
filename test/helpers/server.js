@@ -35,6 +35,9 @@ export async function startServer({ env = {}, timeoutMs = 20000 } = {}) {
       DASHBOARD_PASSWORD: PASSWORD,
       BOT_NO_DELAY: '1',
       TZ: 'Asia/Jakarta',
+      // JANGAN membaca .env asli (kunci Watzap/AI/Acesio sungguhan): server uji tidak boleh menghubungi layanan nyata.
+      ENV_FILE: path.join(dataDir, 'tidak-ada.env'),
+      WATZAP_API_KEY: '', WATZAP_WEBHOOK_TOKEN: '', CONVIA_API_KEY: '',
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

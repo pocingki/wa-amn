@@ -1,10 +1,12 @@
 // Pesan otomatis agen CRM setelah formulir lengkap:
 //  1. Follow up DP: SATU kali bila DP belum masuk (belum ada bukti bayar, belum Won/Lost).
 //  2. Pengingat booking: H-1 dan hari H untuk customer yang DP-nya lunas (tahap Won), sesuai tanggal/jam booking di data lead.
-// API resmi (Watzap/Convia): pesan bebas hanya boleh dalam 24 jam sejak pesan terakhir customer. Di luar itu TIDAK dikirim
-// (template belum didukung); percakapan ditandai "perlu perhatian" agar admin menindaklanjuti.
+// API resmi (Watzap/Convia): pesan bebas hanya boleh dalam 24 jam sejak pesan terakhir customer. Di luar itu:
+//  - pengingat H-1 dikirim lewat template Watzap bila template "reminderH1" diatur di Pengaturan (berbayar per pesan);
+//  - selain itu TIDAK dikirim; percakapan ditandai "perlu perhatian" agar admin menindaklanjuti.
 import { agentCfg } from './crm-agent.js';
 import { fill } from './bot-plan.js';
+import { templateOf, buildParameter, templateNote } from './wa-templates.js';
 
 const WINDOW_MS = 23.5 * 3600_000; // sisakan margin 30 menit dari batas 24 jam
 const DAY_MS = 86_400_000;
@@ -60,16 +62,20 @@ export function dueReminders({ convs, findLead, S, now }) {
     if (!r.h0 && now >= d0 + hm(A.reminderH0Time) && now < start) kinds.push('h0');
     for (const kind of kinds) {
       const tpl = kind === 'h1' ? A.reminderH1Message : A.reminderH0Message;
+      const layanan = String(lead.data?.booking_services || '').trim() || 'layanan';
       const text = fill(tpl, conv, S)
         .replace(/\{tanggal\}/gi, longDay(day)).replace(/\{jam\}/gi, time)
-        .replace(/\{layanan\}/gi, String(lead.data?.booking_services || '').trim() || 'layanan');
-      out.push({ conv, kind, text, day, blocked: outsideWindow(conv, S, now) ? 'convia_window' : null });
+        .replace(/\{layanan\}/gi, layanan);
+      const outside = outsideWindow(conv, S, now);
+      const wt = kind === 'h1' && outside ? templateOf(S, 'reminderH1') : null;
+      const template = wt ? { name: wt.name, language: wt.language, parameter: buildParameter(wt, { nama: lead.name || conv.name || 'Kak', tanggal: longDay(day), jam: time, layanan, klinik: S.brandName || '', admin: S.adminName || '' }), tpl: wt } : null;
+      out.push({ conv, kind, text, day, template, blocked: outside && !template ? 'convia_window' : null });
     }
   }
   return out;
 }
 
-export function createRunner({ convs, findLead, getSettings, send, now = Date.now, emit = () => {}, log = () => {} }) {
+export function createRunner({ convs, findLead, getSettings, send, sendTemplate, now = Date.now, emit = () => {}, log = () => {} }) {
   let timer = null;
   const mark = (it, t) => {
     const c = it.conv;
@@ -78,7 +84,7 @@ export function createRunner({ convs, findLead, getSettings, send, now = Date.no
   };
   async function tick() {
     const S = getSettings();
-    const all = convs._all();
+    const all = typeof convs.peekAll === 'function' ? convs.peekAll() : convs._all(); // baca saja; yang diubah disimpan lewat save(c)
     const items = [...due({ convs: all, findLead, S, now: now() }), ...dueReminders({ convs: all, findLead, S, now: now() })];
     for (const it of items) {
       const c = it.conv;
@@ -94,9 +100,14 @@ export function createRunner({ convs, findLead, getSettings, send, now = Date.no
         continue;
       }
       try {
-        const { waId } = await send(c.jid, it.text);
-        const m = convs.addMessage(c, 'bot', it.text, now());
-        Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: it.kind === 'followup' ? 'followup' : 'reminder' });
+        let waId, shown = it.text;
+        if (it.template) {
+          if (typeof sendTemplate !== 'function') throw Object.assign(new Error('sendTemplate tidak tersedia'), { name: 'NoTemplate' });
+          ({ waId } = await sendTemplate(c.jid, it.template.name, it.template.language, it.template.parameter));
+          shown = templateNote(it.template.tpl, it.template.parameter);
+        } else ({ waId } = await send(c.jid, it.text));
+        const m = convs.addMessage(c, 'bot', shown, now());
+        Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: it.kind === 'followup' ? 'followup' : 'reminder', ...(it.template ? { template: it.template.name } : {}) });
         mark(it, now());
         convs.save(c);
         emit('message:new', { phone: c.phone, by: 'bot', type: 'text' });

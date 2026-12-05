@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import * as D from './db.js';
 
-export const STATUSES = ['Cold Leads', 'Warm Leads', 'Hot Leads'];
+export const STATUSES = ['Cold Leads', 'Warm Leads', 'Hot Leads', 'Patient', 'Inactive'];
 export const DATA_TYPES = ['New', 'Existing'];
 export const HOT_STAGES = ['Follow Up', 'Negosiasi / Kirim Rekening', 'Won', 'Lost'];
 

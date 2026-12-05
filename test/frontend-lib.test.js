@@ -307,3 +307,17 @@ test('tester: mergeChips, diffTesterView, attentionOf', () => {
   assert.deepEqual(tester.attentionOf({ status: { needsAttention: true, attentionReason: 'x' } }), { on: true, reason: 'x' });
   assert.deepEqual(tester.attentionOf({}), { on: false, reason: '' });
 });
+
+test('buildAiVisionPatch: form AI analisis foto terpisah, validasi model & base URL', () => {
+  const { buildAiVisionPatch } = pengaturan;
+  const ok = buildAiVisionPatch({ avEnabled: 'on', avProvider: 'gemini', avModel: ' model  foto ', avBaseUrl: '' }, { aiVision: { timeoutMs: 45000 } });
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.patch, { aiVision: { timeoutMs: 45000, enabled: true, provider: 'gemini', model: 'model foto', baseUrl: '' } });
+  assert.equal('ai' in ok.patch, false, 'tidak menyentuh pengaturan balasan chat');
+  const e1 = buildAiVisionPatch({ avEnabled: 'on', avProvider: 'gemini', avModel: '' });
+  assert.equal(e1.errors[0].field, 'avModel');
+  const e2 = buildAiVisionPatch({ avProvider: 'openai-compatible', avModel: 'm', avBaseUrl: 'ftp://x' });
+  assert.equal(e2.errors[0].field, 'avBaseUrl');
+  const e3 = buildAiVisionPatch({ avProvider: 'lain', avModel: 'm' });
+  assert.equal(e3.errors[0].field, 'avProvider');
+});

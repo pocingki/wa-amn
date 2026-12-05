@@ -1,5 +1,8 @@
 # E2E Convia: bukti uji dan runbook
 
+> **DOKUMEN HISTORIS (per 5 Des 2026).** Ditulis saat sistem masih memakai Baileys (WhatsApp Web, scan QR). Baileys sudah dihapus; WhatsApp kini lewat API resmi Watzap (bawaan) atau Convia. Kondisi terkini: `docs/AUDIT-SERAH-TERIMA.md`, `docs/INTEGRASI-WATZAP.md`, `docs/PANDUAN-ADMIN.md`.
+
+
 Diperbarui: 15 November 2026
 
 ## Kesimpulan

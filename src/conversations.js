@@ -356,7 +356,11 @@ function purgeSeen() {
 }
 export const purgeSeenOld = () => { ensure(); purgeSeen(); };
 
-/** Semua percakapan (untuk retensi/hapus data pelanggan). Objek asli, boleh dimutasi lalu save(). */
+/** Semua percakapan untuk DIBACA saja (KPI, pemindaian berkala). Tidak menandai berubah / tidak memicu tulis ulang.
+ *  Bila ada yang diubah, panggil save(conv) untuk percakapan itu saja. */
+export function peekAll() { ensure(); return Object.values(convs); }
+
+/** Semua percakapan (untuk retensi/hapus data pelanggan). Objek asli, boleh dimutasi lalu save(). Menandai SEMUA berubah. */
 export function _all() { ensure(); tracker.touchAll(); schedule(); return Object.values(convs); }
 
 export function migrate(opts) { ensure(); return migrateLegacy(opts); }

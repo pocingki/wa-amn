@@ -219,7 +219,7 @@ test('export.csv: BOM, CRLF, kolom, proteksi formula injection, audit', async ()
   const lines = r.text.slice(1).split('\r\n');
   assert.equal(lines.pop(), ''); // diakhiri CRLF
   assert.equal(lines.length, 2);
-  assert.equal(lines[0], '"Nama","No WA","Sumber","Keyword","Status","Data Leads","Tanggal Masuk","Kontak Terakhir","Follow-up","Data Wajib","Catatan"');
+  assert.equal(lines[0], '"Nama","No WA","Sumber","Keyword","Status","Kunjungan","Kunjungan Terakhir","Keluhan Kategori","Keluhan Cerita","Keluhan Lama","Survei Kondisi","Survei Kepuasan","Survei Perlu Perhatian","Pendapatan WA","Tanggal Masuk","Kontak Terakhir","Follow-up","Data Wajib","Catatan"');
   assert.ok(lines[1].startsWith('"\'=HYPERLINK(""http://x"")"'), lines[1]); // diawali apostrof + kutip digandakan
   assert.ok(lines[1].includes('"+6281400001"')); // nomor tidak diberi apostrof
   assert.ok(lines[1].includes('"\'@cmd"'));

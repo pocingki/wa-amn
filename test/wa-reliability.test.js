@@ -223,7 +223,7 @@ test('AI berhasil: dibalas, baru ditandai seen setelah handled; AI dipanggil sek
 
 test('AI berhasil lalu sinkron lead gagal sesaat: retry tidak memanggil AI lagi dan tidak membalas ganda', async () => {
   let calls = 0;
-  const ai = mkAi(), h = harness({ S: SAI, ai, plan: aiPlan, findFail: () => ++calls === 4 });
+  const ai = mkAi(), h = harness({ S: SAI, ai, plan: aiPlan, findFail: () => ++calls === 5 }); // 1 nomor baru, 2 ctx, 3 profil AI, 4 setelah kirim, 5 sinkron lead
   await h.f.handleMessage(h.raw('A2'));
   assert.equal(ai.calls.length, 1);
   assert.deepEqual(h.sent, ['Jawaban AI']);

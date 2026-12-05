@@ -46,7 +46,7 @@ export function adminReturnMs(conv, S, now = Date.now()) {
 
 /** Efek keluaran sebuah balasan; dipanggil setelah balasan benar-benar terkirim. */
 export function applyReplyEffect(conv, kind, fieldId, now = Date.now()) {
-  if (kind === 'opening') conv.openingSent = true;
+  if (kind === 'opening') { conv.openingSent = true; conv.menuPending = true; }
   else if (kind === 'question' || kind === 'reask') {
     conv.pending = fieldId ?? null;
     if (fieldId === REF_ID) conv.refAsked = (conv.refAsked || 0) + 1; // hitung penanyaan referensi pada sesi ini
@@ -76,6 +76,16 @@ const aiEnabled = (S) => !!(S.ai && S.ai.enabled);
  * plan(conv, msg, S, now, ctx). ctx opsional: { isNewNumber, crm:{ referensi, name, phone } }.
  * Tanpa ctx: nomor dianggap baru bila pembuka belum terkirim, dan referensi dibaca dari conv.data.referensi.
  */
+// Permintaan bicara dengan admin/manusia. Sengaja ketat agar "biaya admin" dan sejenisnya tidak memicu.
+const ADMIN_ASK = /\b(bicara|ngobrol|hubungi|hubungkan|sambungkan|minta|mau|ingin|pengen|chat|tanya|konsultasi)\s+(langsung\s+)?(dengan|sama|ke|ama|dgn|sm)?\s*(admin|cs|customer service|manusia|operator|petugas|fisioterapis|terapis)\b/i;
+export function wantsAdmin(text, menuChoice = '') {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  if (menuChoice && t.replace(/[.)\s]+$/, '') === String(menuChoice)) return true;
+  if (/^(admin|cs|min|mimin|kak admin)[\s!.?]*$/i.test(t)) return true;
+  return ADMIN_ASK.test(t);
+}
+
 export function plan(conv, msg, S, now = Date.now(), ctx = null) {
   const out = { replies: [], attention: null, ignored: false };
   if (!S.botEnabled || msg.kind === 'reaction' || msg.kind === 'system') {
@@ -118,6 +128,16 @@ export function plan(conv, msg, S, now = Date.now(), ctx = null) {
 
   const isMedia = MEDIA.has(msg.kind);
   const content = String((isMedia ? msg.caption : msg.text) || '');
+
+  // Customer meminta admin: pilihan menu admin tepat setelah pesan pembuka, atau kalimat yang jelas meminta admin.
+  const menuReply = conv.menuPending === true && !isMedia;
+  if (!isMedia) conv.menuPending = false;
+  if (!isMedia && wantsAdmin(content, menuReply ? S.menuAdminChoice : '')) {
+    if (S.handoverMessage) add('handover', S.handoverMessage);
+    else applyReplyEffect(conv, 'handover', undefined, now);
+    out.attention = { reason: 'admin_request' };
+    return out;
+  }
   const greeting = isGreeting(content, S.greetingWords);
   const greetingOnly = greeting && isGreetingOnly(content, S.greetingWords);
 
@@ -147,7 +167,9 @@ export function plan(conv, msg, S, now = Date.now(), ctx = null) {
   if (conv.pending && (!refField || refFilled || conv.pending !== REF_ID)) conv.pending = null;
 
   let answered = false, skippedNow = false;
-  if (conv.pending === REF_ID && !greetingOnly && !isQuestion(content)) {
+  // Angka tepat setelah menu pembuka adalah pilihan menu, bukan jawaban referensi.
+  const menuNumber = menuReply && /^\d{1,2}[.)]?$/.test(content.trim());
+  if (conv.pending === REF_ID && !greetingOnly && !isQuestion(content) && !menuNumber) {
     if (isSkip(content)) {
       conv.skipped = conv.skipped || [];
       if (!conv.skipped.includes(REF_ID)) conv.skipped.push(REF_ID);

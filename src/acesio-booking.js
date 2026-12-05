@@ -39,3 +39,31 @@ export async function fetchStatuses(ids, opts) {
   if (arr) return Object.fromEntries(arr.map((x) => [String(x.wa_lead_id ?? x.id), x]));
   return j && typeof j === 'object' && j.statuses ? j.statuses : null;
 }
+
+/**
+ * Riwayat kunjungan customer di Acesio berdasarkan nomor WhatsApp (untuk status Patient/Inactive).
+ * Satu nomor bisa dimiliki beberapa customer (mis. keluarga): kunjungan digabung.
+ * -> { found, visits (jumlah HARI kunjungan), lastVisitAt (ms) } atau null bila Acesio tidak terjangkau.
+ */
+export async function fetchVisitHistory(phone, opts = {}) {
+  const p = String(phone || '').replace(/\D/g, '');
+  if (p.length < 8) return { found: false, visits: 0, lastVisitAt: null };
+  const c = await get(`/api/bot/customers?phone=${encodeURIComponent(p)}`, opts);
+  if (!c || !Array.isArray(c.customers)) return null;
+  if (!c.customers.length) return { found: false, visits: 0, lastVisitAt: null };
+  const tz = opts.tz || 'Asia/Jakarta';
+  const dayOf = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(ms));
+  const days = new Set();
+  let last = 0;
+  for (const cust of c.customers.slice(0, 5)) {
+    const h = await get(`/api/bot/customers/${encodeURIComponent(cust.id)}/history`, opts);
+    if (!h || !Array.isArray(h.history)) return null; // sebagian gagal: jangan menyimpulkan
+    for (const r of h.history) {
+      const ms = Date.parse(r?.created_at);
+      if (!Number.isFinite(ms)) continue;
+      days.add(dayOf(ms));
+      if (ms > last) last = ms;
+    }
+  }
+  return { found: true, visits: days.size, lastVisitAt: last || null };
+}

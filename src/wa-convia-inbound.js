@@ -29,6 +29,9 @@ export function createInbound({
   retryDelaysMs = [1000, 4000],
   sleep = defaultSleep,
   mediaTimeoutMs = 20000,
+  // Batas ukuran media yang diunduh (bawaan 100 MB = batas dokumen WhatsApp; MEDIA_MAX_MB mengganti). Dicek dari
+  // Content-Length SEBELUM mengunduh, lalu dihitung selama streaming agar berkas raksasa tidak masuk memori.
+  maxMediaBytes = Math.max(1, Number(process.env.MEDIA_MAX_MB) || 100) * 1024 * 1024,
   sendText,
 } = {}) {
   if (typeof handleIncoming !== 'function') throw new TypeError('createInbound: handleIncoming wajib');
@@ -74,7 +77,25 @@ export function createInbound({
     const work = (async () => {
       const res = await fetchImpl(String(mediaUrl), { method: 'GET', signal: ctl.signal });
       if (!res || !res.ok) throw new MediaDownloadError(`Unduh media gagal (HTTP ${res?.status ?? '?'})`);
-      const buffer = Buffer.from(await res.arrayBuffer());
+      const declared = Number(res.headers?.get?.('content-length'));
+      if (Number.isFinite(declared) && declared > maxMediaBytes) { ctl.abort(); throw new MediaDownloadError('Media terlalu besar'); }
+      let buffer;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const parts = [];
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > maxMediaBytes) { ctl.abort(); try { await reader.cancel(); } catch { /* sudah dibatalkan */ } throw new MediaDownloadError('Media terlalu besar'); }
+          parts.push(Buffer.from(value));
+        }
+        buffer = Buffer.concat(parts, total);
+      } else {
+        buffer = Buffer.from(await res.arrayBuffer());
+        if (buffer.length > maxMediaBytes) throw new MediaDownloadError('Media terlalu besar');
+      }
       const contentType = String(res.headers?.get?.('content-type') || '').split(';')[0].trim();
       return { buffer, contentType };
     })();

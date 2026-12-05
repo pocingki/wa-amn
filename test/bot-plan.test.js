@@ -1,7 +1,7 @@
 // Uji rencana balasan (plan) dan fungsi murni bot-validate. Tanpa jaringan, tanpa DB, tanpa modul AI.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { plan, decide, fill, applyReplyEffect, adminReturnMs } from '../src/bot-plan.js';
+import { plan, decide, fill, applyReplyEffect, adminReturnMs, wantsAdmin } from '../src/bot-plan.js';
 import { normalizeText, normPhone, isSkip, isQuestion, isGreeting, isGreetingOnly, validateAnswer } from '../src/bot-validate.js';
 
 const NOW = 1_700_000_000_000;
@@ -355,4 +355,42 @@ test('validateAnswer: phone, date, choice, text', () => {
   assert.match(validateAnswer(ch, '9').reason, /1\. Nyeri punggung/);
   for (const [f, t, ok] of [[{}, 'keluhan lutut', true], [{ type: 'text' }, 'a', true], [{ type: 'text' }, '   ', false], [{ type: 'text' }, 'x'.repeat(501), false], [{ type: 'text' }, 'x'.repeat(500), true]])
     assert.equal(validateAnswer(f, t).ok, ok, t.slice(0, 10));
+});
+
+// ---------- Menu pembuka & permintaan admin ----------
+
+test('wantsAdmin: kalimat jelas memicu; "biaya admin" dan angka tanpa menu tidak memicu', () => {
+  for (const t of ['mau bicara dengan admin', 'Bisa hubungkan ke CS?', 'admin', 'pengen konsultasi langsung sama fisioterapis', 'chat admin dong']) assert.equal(wantsAdmin(t), true, t);
+  for (const t of ['biaya admin berapa?', 'adminnya ramah', '6', 'saya mau booking', 'administrasi']) assert.equal(wantsAdmin(t), false, t);
+  assert.equal(wantsAdmin('6', '6'), true);
+  assert.equal(wantsAdmin('6.', '6'), true);
+  assert.equal(wantsAdmin('16', '6'), false);
+});
+
+test('menu pembuka: balasan angka admin tepat setelah pembuka -> serah ke admin; angka lain -> AI', () => {
+  const S = S0({ menuAdminChoice: '6', openingMessage: 'Halo! Pilih: 1 Konsultasi ... 6 Bicara dengan Admin' });
+  const c = C0({ openingSent: false });
+  commitAll(plan(c, T('halo'), S, NOW, CTX({ isNewNumber: true })), c);
+  assert.equal(c.menuPending, true);
+  const p = plan(c, T('6'), S, NOW, CTX());
+  assert.deepEqual(kinds(p), ['handover']);
+  assert.equal(p.attention.reason, 'admin_request');
+  commitAll(p, c);
+  assert.equal(c.mode, 'admin');
+
+  const c2 = C0({ openingSent: false });
+  commitAll(plan(c2, T('halo'), S, NOW, CTX({ isNewNumber: true })), c2);
+  const p2 = plan(c2, T('3'), S, NOW, CTX());
+  assert.ok(kinds(p2).includes('ai'), 'angka menu lain dijawab AI');
+  assert.equal(c2.menuPending, false);
+  const p3 = plan(c2, T('6'), S, NOW, CTX());
+  assert.ok(!kinds(p3).includes('handover'), 'angka hanya berarti menu tepat setelah pembuka');
+});
+
+test('permintaan admin lewat kalimat di tengah percakapan -> serah ke admin', () => {
+  const c = C0();
+  const p = plan(c, T('saya mau ngobrol sama admin aja'), S0(), NOW, CTX());
+  assert.deepEqual(kinds(p), ['handover']);
+  commitAll(p, c);
+  assert.equal(c.mode, 'admin');
 });

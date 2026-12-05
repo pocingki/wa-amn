@@ -105,9 +105,9 @@ export async function mount(el) {
       </div>
       <div class="card text-gray-700 space-y-2">
         <div class="font-semibold text-brand-800">Aturan yang diuji</div>
-        <p><b>Status Lead:</b> Cold = pesan masuk pertama kali dari nomor ini (sama dengan pesan pembuka bot). Jika leadRule di keywords.json = platform, pesan itu juga harus memuat keyword platform. Warm = percakapan lebih dari 10 pesan customer. Hot = ada booking/transfer/pembayaran dst (daftar di keywords.json), atau sudah Existing.</p>
-        <p><b>Data Leads:</b> New = pesan masuk pertama kali. Existing = customer yang transaksi pertamanya sudah selesai lalu mengirim sinyal transaksi baru (booking, dp, bayar). Transaksi dianggap selesai bila ada pesan "lunas" lalu sinyal berikutnya berjarak minimal 24 jam, bila sinyal terakhir lebih dari 30 hari lalu, atau bila admin menekan <b>Transaksi selesai</b>.</p>
-        <p>Untuk menguji Existing lewat chat: kirim "sudah dp", lalu "sudah lunas", klik <b>+1 hari</b>, lalu kirim "mau booking lagi". Untuk menguji pelunasan di lokasi: kirim "mau booking", klik <b>Transaksi selesai</b>, lalu kirim "mau booking lagi" (tidak perlu menunggu 24 jam). Untuk Warm: kirim lebih dari 10 pesan. Chat di sini tidak dikirim ke WhatsApp dan tidak masuk CRM asli.</p>
+        <p><b>Status Lead:</b> Cold = pesan masuk pertama kali dari nomor ini. Jika leadRule di keywords.json = platform, pesan itu juga harus memuat keyword platform. Warm = customer menanyakan harga atau layanan (atau skor percakapan mencapai batas). Hot = ada booking/transfer/pembayaran dst (daftar di keywords.json).</p>
+        <p><b>Patient / Inactive:</b> Patient = kunjungan customer tercatat di Acesio; Inactive = tidak berkunjung melewati batas hari di Pengaturan (bawaan 90). Keduanya berasal dari data Acesio, jadi tidak bisa dipicu dari Tester. Patient yang chat tidak turun ke Cold/Warm, tetapi bisa naik ke Hot; Inactive yang chat lagi menjadi Warm.</p>
+        <p>Untuk Warm: kirim "berapa harganya?". Untuk Hot: kirim "sudah transfer". Chat di sini tidak dikirim ke WhatsApp dan tidak masuk CRM asli.</p>
       </div>
     </div>
   </div>

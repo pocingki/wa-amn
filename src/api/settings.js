@@ -48,6 +48,32 @@ export async function handle(req, res, url, ctx) {
     return true;
   }
 
+  // Uji kirim template Watzap ke SATU nomor (admin). Berbayar per pesan; hanya dari tombol "Kirim uji" di Pengaturan.
+  if (p === '/api/settings/template-test' && m === 'POST') {
+    if (!ctx.requireRole('admin')) return true;
+    const body = await ctx.readBody(req);
+    const { templateOf, buildParameter, TEMPLATE_KINDS } = await import('../wa-templates.js');
+    const kind = isObj(body) ? String(body.kind || '') : '';
+    const phone = isObj(body) ? String(body.phone ?? '').replace(/\D/g, '') : '';
+    if (!TEMPLATE_KINDS.includes(kind)) { ctx.sendJSON(res, 400, { error: 'Jenis template tidak dikenal.' }); return true; }
+    if (phone.length < 10 || phone.length > 15 || !phone.startsWith('62')) { ctx.sendJSON(res, 400, { error: 'Nomor uji harus format 62xxxxxxxxxx.' }); return true; }
+    const S = settings.get();
+    const tpl = templateOf(S, kind);
+    if (!tpl) { ctx.sendJSON(res, 400, { error: 'Nama template belum diisi dan disimpan.' }); return true; }
+    const sample = { nama: 'Uji', tanggal: 'Senin, 1 Januari 2027', jam: '10:00', layanan: 'Fisioterapi', klinik: S.brandName || 'Klinik', admin: S.adminName || 'Admin' };
+    const parameter = buildParameter(tpl, sample);
+    try {
+      const send = ctx.sendTemplate || (await import('../whatsapp.js')).sendTemplate;
+      const r = await send(`${phone}@s.whatsapp.net`, tpl.name, tpl.language, parameter);
+      ctx.audit('settings.template_test', { kind, template: tpl.name, ok: true });
+      ctx.sendJSON(res, 200, { ok: true, waId: r?.waId || null, parameter });
+    } catch (e) {
+      ctx.audit('settings.template_test', { kind, template: tpl.name, ok: false, kode: e?.code || e?.kind || null });
+      ctx.sendJSON(res, 502, { error: e?.message || 'Template gagal dikirim.', kind: e?.kind || e?.code || null, parameter });
+    }
+    return true;
+  }
+
   if (p === '/api/settings/history' && m === 'GET') {
     if (!ctx.requireRole('admin')) return true;
     ctx.sendJSON(res, 200, settings.history());
