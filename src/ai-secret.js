@@ -58,3 +58,34 @@ export function clearAiKey() {
   try { fs.rmSync(path.join(dataDir(), FILE), { force: true }); } catch (e) { logOnce(e); }
   purgeBackup();
 }
+
+// ---------- AI analisis foto (membaca nominal bukti transfer) ----------
+// Kunci TERPISAH dari balasan chat, supaya bisa memakai penyedia/akun AI yang berbeda.
+// Berkas sendiri (ai-vision-secret.json); cadangan env AI_VISION_API_KEY. Perlakuan sama: tulis-saja, tidak pernah dikirim ke browser.
+const VFILE = 'ai-vision-secret.json';
+function purgeVisionBackup() {
+  try { fs.rmSync(path.join(dataDir(), `${VFILE}.bak`), { force: true }); } catch { /* best-effort */ }
+}
+const visionFromEnv = () => String(process.env.AI_VISION_API_KEY ?? '').trim();
+function readVision() {
+  try {
+    const d = load(VFILE, {});
+    return typeof d?.key === 'string' ? d.key.trim() : '';
+  } catch (e) {
+    logOnce(e);
+    return '';
+  }
+}
+/** Kunci AI analisis foto: tersimpan, atau env AI_VISION_API_KEY. Tidak memakai kunci balasan chat. */
+export const getVisionKey = () => readVision() || visionFromEnv();
+export const hasVisionKey = () => getVisionKey() !== '';
+export function setVisionKey(key) {
+  const k = typeof key === 'string' ? key.trim() : '';
+  if (!k || k.length > KEY_MAX || /[\s\u0000-\u001f\u007f]/.test(k)) throw err('VALIDATION', 'Kunci API tidak valid.');
+  save(VFILE, { key: k, updatedAt: Date.now() });
+  purgeVisionBackup();
+}
+export function clearVisionKey() {
+  try { fs.rmSync(path.join(dataDir(), VFILE), { force: true }); } catch (e) { logOnce(e); }
+  purgeVisionBackup();
+}

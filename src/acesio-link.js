@@ -27,12 +27,26 @@ function purgeBackup() {
   try { fs.rmSync(path.join(dataDir(), `${FILE}.bak`), { force: true }); } catch { /* best-effort */ }
 }
 
+/** localhost, IP loopback/privat, atau nama .local/.lan/.internal. */
+export function isLocalHost(host) {
+  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h.endsWith('.localhost') || /\.(local|lan|internal|home\.arpa)$/.test(h)) return true;
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  if (h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h)) return true;
+  // nama layanan Docker/compose tanpa titik (mis. http://acesio:3000)
+  return !h.includes('.') && !h.includes(':') && /^[a-z0-9-]+$/.test(h);
+}
+
 export function cleanUrl(raw) {
   const s = String(raw ?? '').trim().replace(/\/+$/, '');
   if (!s) return '';
   let u;
   try { u = new URL(s); } catch { throw err('VALIDATION', 'Alamat Acesio tidak valid. Contoh: https://acesio.contoh.id'); }
   if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw err('VALIDATION', 'Alamat Acesio harus berawalan http:// atau https:// dan tanpa nama pengguna/kata sandi.');
+  // Kunci API dikirim di header: http polos hanya boleh ke mesin sendiri / jaringan lokal, selain itu wajib https.
+  if (u.protocol === 'http:' && !isLocalHost(u.hostname)) {
+    throw err('VALIDATION', 'Alamat Acesio di internet wajib https:// (kunci API dikirim di setiap permintaan). http:// hanya untuk localhost atau jaringan lokal.');
+  }
   return `${u.protocol}//${u.host}${u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, '')}`;
 }
 

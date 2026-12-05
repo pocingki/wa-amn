@@ -1,5 +1,8 @@
 # FULL SAAS AUDIT REPORT — WA-AMN
 
+> **DOKUMEN HISTORIS (per 5 Des 2026).** Ditulis saat sistem masih memakai Baileys (WhatsApp Web, scan QR). Baileys sudah dihapus; WhatsApp kini lewat API resmi Watzap (bawaan) atau Convia. Kondisi terkini: `docs/AUDIT-SERAH-TERIMA.md`, `docs/INTEGRASI-WATZAP.md`, `docs/PANDUAN-ADMIN.md`.
+
+
 Tanggal: 7 November 2026  
 Objek: `C:\Users\AMNAN\Downloads\wa-amn` (paket `amnan-live` 0.2.0, commit `42d857e`)  
 Mode: baca saja. Tidak ada perubahan source, konfigurasi, database produksi, atau pesan WhatsApp.

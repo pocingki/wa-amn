@@ -136,6 +136,8 @@ function makeFakeAcesio() {
     req.on('end', () => {
       let body = null;
       try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
+      // Penarikan riwayat kunjungan (status Patient) dicatat terpisah; requests = pengajuan/status lead saja.
+      if (req.method === 'GET' && req.url.startsWith('/api/bot/customers')) { (state.visitLookups ||= []).push(req.url); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"customers":[]}'); return; }
       state.requests.push({ method: req.method, url: req.url, key: req.headers['x-api-key'] || '', body });
       const send = (status, obj) => {
         res.writeHead(status, { 'Content-Type': 'application/json' });

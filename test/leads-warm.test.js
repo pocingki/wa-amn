@@ -30,22 +30,24 @@ test('skor: harga (sekali) + jadwal + pesan -> Warm dengan alasan; statusHistory
   assert.equal(r.lead.statusHistory[0].ts, T + MIN);
   assert.ok(r.lead.statusHistory[0].reason);
   assert.equal(r.lead.lastCustomerMessageAt, T + MIN);
+  // Aturan klien: menanyakan harga (atau layanan) cukup sekali untuk menjadi Warm
   r = at(r.lead, 'berapa harganya kak?', 2);
   assert.equal(r.lead.warmScore, 2);
+  assert.equal(r.lead.status, 'Warm Leads');
+  assert.match(r.lead.statusReason, /Menanyakan harga atau layanan/);
+  assert.equal(r.lead.statusHistory.length, 2);
+  assert.equal(r.lead.statusHistory[1].status, 'Warm Leads');
+  assert.equal(r.lead.statusHistory[1].ts, T + 2 * MIN);
+  assert.ok(r.changes.includes('Status: Warm Leads'));
   r = at(r.lead, 'harganya berapa sih?', 3); // jenis sama tidak dihitung lagi; 3 pesan = +1
   assert.equal(r.lead.warmScore, 3);
-  assert.equal(r.lead.status, 'Cold Leads');
   r = at(r.lead, 'jadwal besok ada?', 4);
   assert.equal(r.lead.warmScore, 5);
   assert.equal(r.lead.status, 'Warm Leads');
   assert.ok(r.lead.warmReasons.includes('Menanyakan harga'));
   assert.ok(r.lead.warmReasons.includes('Menanyakan jadwal'));
   assert.ok(r.lead.warmReasons.includes('4 pesan dari customer'));
-  assert.match(r.lead.statusReason, /Menanyakan harga/);
-  assert.equal(r.lead.statusHistory.length, 2);
-  assert.equal(r.lead.statusHistory[1].status, 'Warm Leads');
-  assert.equal(r.lead.statusHistory[1].ts, T + 4 * MIN);
-  assert.ok(r.changes.includes('Status: Warm Leads'));
+  assert.equal(r.lead.statusHistory.length, 2, 'tidak ada perubahan status berulang');
   assert.equal(r.lead.lastCustomerMessageAt, T + 4 * MIN);
 });
 

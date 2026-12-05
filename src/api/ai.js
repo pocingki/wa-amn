@@ -6,6 +6,8 @@ import * as settings from '../settings.js';
 import * as secret from '../ai-secret.js';
 
 const isObj = (b) => b && typeof b === 'object' && !Array.isArray(b);
+// Gambar uji kecil (PNG 16x16 putih) untuk memastikan model AI analisis foto menerima gambar.
+const TEST_IMAGE = { mime: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFElEQVR4nGP4TyJgGNUwqmH4agAAr639H708R/EAAAAASUVORK5CYII=' };
 
 // Pesan dari penyedia bisa mengutip kunci (utuh atau sebagian): buang sebelum dikirim ke browser.
 const KEY_LIKE = /\b(?:sk-|AIza)[\w-]{6,}/g;
@@ -50,6 +52,10 @@ export function createHandler({
   hasKey = secret.hasAiKey,
   setKey = secret.setAiKey,
   clearKey = secret.clearAiKey,
+  getVisionKey = secret.getVisionKey,
+  hasVisionKey = secret.hasVisionKey,
+  setVisionKey = secret.setVisionKey,
+  clearVisionKey = secret.clearVisionKey,
   loadQuota = defaultLoadQuota,
   loadProviders = defaultLoadProviders,
   fetchImpl,
@@ -63,7 +69,10 @@ export function createHandler({
   return async function handle(req, res, url, ctx) {
     const p = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
     const m = req.method;
-    if (p !== '/api/ai/usage' && p !== '/api/ai/test' && p !== '/api/ai/key') return false;
+    if (!['/api/ai/usage', '/api/ai/test', '/api/ai/key', '/api/ai/vision/test', '/api/ai/vision/key'].includes(p)) return false;
+    const vision = p.startsWith('/api/ai/vision/');
+    const cfgOf = () => (vision ? (getSettings().aiVision || {}) : getSettings().ai);
+    const keyOf = () => (vision ? getVisionKey() : getKey());
 
     // Pemakaian: agent boleh membaca.
     if (p === '/api/ai/usage' && m === 'GET') {
@@ -82,12 +91,12 @@ export function createHandler({
     }
 
     // Uji koneksi memakai kunci/model/penyedia TERSIMPAN (body diabaikan). Selalu 200 dengan { ok, kind?, message }.
-    if (p === '/api/ai/test' && m === 'POST') {
+    if ((p === '/api/ai/test' || p === '/api/ai/vision/test') && m === 'POST') {
       if (!ctx.requireRole('admin')) return true;
-      const a = getSettings().ai;
-      const key = getKey();
+      const a = cfgOf();
+      const key = keyOf();
       const done = (body) => {
-        ctx.audit('ai.test', { ok: body.ok, ...(body.kind ? { kind: body.kind } : {}), provider: a.provider });
+        ctx.audit(vision ? 'ai.vision.test' : 'ai.test', { ok: body.ok, ...(body.kind ? { kind: body.kind } : {}), provider: a.provider });
         ctx.sendJSON(res, 200, body);
         return true;
       };
@@ -99,15 +108,39 @@ export function createHandler({
       try {
         const r = await prov.testConnection({
           provider: a.provider, apiKey: key, baseUrl: a.baseUrl, model: a.model, timeoutMs: a.timeoutMs,
+          ...(vision ? { image: TEST_IMAGE } : {}),
           ...(fetchImpl ? { fetchImpl } : {}),
         });
         const ok = !!r?.ok;
-        return done({ ok, ...(r?.kind ? { kind: String(r.kind) } : {}), message: scrub(r?.message || (ok ? 'Koneksi berhasil.' : 'Koneksi gagal.'), key) });
+        const okMsg = vision ? 'Koneksi berhasil. Model menerima gambar.' : 'Koneksi berhasil.';
+        const failMsg = vision && r?.kind === 'bad_request' ? `${r?.message || 'Permintaan ditolak.'} Pastikan model mendukung gambar.` : r?.message;
+        return done({ ok, ...(r?.kind ? { kind: String(r.kind) } : {}), message: scrub(ok ? (vision ? okMsg : r?.message || okMsg) : failMsg || 'Koneksi gagal.', key) });
       } catch (e) {
         const kind = typeof e?.kind === 'string' ? e.kind : 'server';
         console.error(`[api/ai] uji koneksi gagal (${kind})`); // tanpa pesan: bisa mengutip kunci
         return done({ ok: false, kind, message: scrub(e?.message || 'Koneksi gagal.', key) });
       }
+    }
+
+    if (p === '/api/ai/vision/key' && m === 'PUT') {
+      if (!ctx.requireRole('admin')) return true;
+      const body = await ctx.readBody(req);
+      if (!isObj(body) || typeof body.key !== 'string') { ctx.sendJSON(res, 400, { error: 'Isi permintaan tidak valid.' }); return true; }
+      try { setVisionKey(body.key); } catch (e) {
+        if (e.code === 'VALIDATION') ctx.sendJSON(res, 400, { error: 'Kunci API tidak valid.' });
+        else { console.error(`[api/ai] kunci AI foto tidak tersimpan: ${e.message}`); ctx.sendJSON(res, 500, { error: 'Kunci tidak dapat disimpan. Periksa log server.' }); }
+        return true;
+      }
+      ctx.audit('ai.vision.key.set', {}); // tanpa nilai kunci
+      ctx.sendJSON(res, 200, { hasKey: true });
+      return true;
+    }
+    if (p === '/api/ai/vision/key' && m === 'DELETE') {
+      if (!ctx.requireRole('admin')) return true;
+      clearVisionKey();
+      ctx.audit('ai.vision.key.delete', {});
+      ctx.sendJSON(res, 200, { hasKey: hasVisionKey() });
+      return true;
     }
 
     if (p === '/api/ai/key' && m === 'PUT') {

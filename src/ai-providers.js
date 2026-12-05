@@ -88,6 +88,8 @@ function cleanKey(provider, apiKey) {
   return k;
 }
 
+const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
 function cleanMessages(messages) {
   if (!Array.isArray(messages)) throw bad('Daftar pesan percakapan tidak valid.');
   const out = [];
@@ -95,8 +97,11 @@ function cleanMessages(messages) {
     if (!m || typeof m !== 'object' || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') {
       throw bad('Format pesan percakapan tidak valid.');
     }
+    // Gambar (opsional, hanya pesan user): [{ mime: 'image/jpeg|png|webp|gif', data: base64 }]. Dipakai membaca bukti transfer.
+    const images = m.role === 'user' && Array.isArray(m.images)
+      ? m.images.filter((i) => i && IMAGE_MIMES.has(i.mime) && typeof i.data === 'string' && i.data.length > 0).slice(0, 2) : [];
     // Pesan kosong ditolak hampir semua penyedia; dibuang diam-diam (mis. media tanpa caption).
-    if (m.content.trim()) out.push({ role: m.role, content: m.content });
+    if (m.content.trim() || images.length) out.push({ role: m.role, content: m.content, ...(images.length ? { images } : {}) });
   }
   if (!out.length) throw bad('Tidak ada pesan untuk dikirim ke penyedia AI.');
   return out;
@@ -131,7 +136,11 @@ function prepare(cfg) {
 
 const BUILD = {
   anthropic(c) {
-    const body = { model: c.model, max_tokens: c.maxTokens, messages: c.messages };
+    const messages = c.messages.map((m) => (m.images ? {
+      role: m.role,
+      content: [...m.images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } })), ...(m.content.trim() ? [{ type: 'text', text: m.content }] : [])],
+    } : { role: m.role, content: m.content }));
+    const body = { model: c.model, max_tokens: c.maxTokens, messages };
     if (c.system) body.system = c.system; // system terpisah dari messages
     return {
       url: `${c.base}/messages`,
@@ -158,7 +167,10 @@ const BUILD = {
 
   gemini(c) {
     const body = {
-      contents: c.messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      contents: c.messages.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [...(m.images || []).map((i) => ({ inline_data: { mime_type: i.mime, data: i.data } })), ...(m.content.trim() ? [{ text: m.content }] : [])],
+      })),
       generationConfig: { maxOutputTokens: c.maxTokens },
     };
     if (c.system) body.systemInstruction = { parts: [{ text: c.system }] };
@@ -173,7 +185,10 @@ const BUILD = {
 };
 
 function openaiMessages(c) {
-  const list = c.messages.map((m) => ({ role: m.role, content: m.content }));
+  const list = c.messages.map((m) => (m.images ? {
+    role: m.role,
+    content: [...(m.content.trim() ? [{ type: 'text', text: m.content }] : []), ...m.images.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }))],
+  } : { role: m.role, content: m.content }));
   return c.system ? [{ role: 'system', content: c.system }, ...list] : list;
 }
 
@@ -334,7 +349,8 @@ export async function testConnection(cfg = {}) {
     await chat({
       ...(cfg && typeof cfg === 'object' ? cfg : {}),
       system: 'Balas hanya dengan satu kata: ok.',
-      messages: [{ role: 'user', content: 'ping' }],
+      // cfg.image = { mime, data } -> uji juga bahwa model menerima gambar (AI analisis foto)
+      messages: [{ role: 'user', content: 'ping', ...(cfg?.image ? { images: [cfg.image] } : {}) }],
       maxTokens: TEST_MAX_TOKENS,
     });
     return { ok: true, message: 'Koneksi berhasil. Model merespons.' };

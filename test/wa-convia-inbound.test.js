@@ -34,6 +34,7 @@ function harness(o = {}) {
     retryDelaysMs: o.retryDelaysMs ?? [1000, 4000],
     sleep: async (ms) => { calls.sleeps.push(ms); },
     mediaTimeoutMs: o.mediaTimeoutMs ?? 20000,
+    ...(o.maxMediaBytes ? { maxMediaBytes: o.maxMediaBytes } : {}),
     sendText: async (jid, text) => { calls.sent.push({ jid, text }); },
   };
   return { inbound: createInbound(deps), seen, calls, deps };
@@ -248,4 +249,33 @@ test('MOCK dependensi wajib dicek dan envelope tanpa waId -> skipped', async (t)
   assert.equal(await inbound.processEnvelope(makeEnvelope({ waId: '' })), 'skipped');
   assert.equal(await inbound.processEnvelope(null), 'skipped');
   assert.equal(calls.handle.length, 0);
+});
+
+test('MOCK media terlalu besar ditolak: dari Content-Length tanpa mengunduh, dan saat streaming melewati batas', async () => {
+  // 1) Content-Length besar: body tidak pernah dibaca
+  let bodyRead = false;
+  const big = harness({
+    maxMediaBytes: 10,
+    fetchImpl: async () => ({ ok: true, status: 200, headers: { get: (k) => (k.toLowerCase() === 'content-length' ? '999999' : 'image/jpeg') }, arrayBuffer: async () => { bodyRead = true; return new ArrayBuffer(0); } }),
+  });
+  await big.inbound.processEnvelope(makeEnvelope({ kind: 'image', text: '', mediaUrl: 'https://media.example/a.jpg' }));
+  assert.match(big.calls.handle[0].mediaError, /terlalu besar/);
+  assert.equal(bodyRead, false);
+  assert.equal(big.calls.saves.length, 0);
+
+  // 2) Tanpa Content-Length, stream melewati batas -> dihentikan, tidak disimpan
+  let cancelled = false;
+  const chunks = [new Uint8Array(6), new Uint8Array(6), new Uint8Array(6)];
+  const stream = harness({
+    maxMediaBytes: 10,
+    fetchImpl: async () => ({
+      ok: true, status: 200, headers: { get: () => null },
+      body: { getReader: () => ({ read: async () => (chunks.length ? { done: false, value: chunks.shift() } : { done: true }), cancel: async () => { cancelled = true; } }) },
+    }),
+  });
+  await stream.inbound.processEnvelope(makeEnvelope({ kind: 'image', text: '', mediaUrl: 'https://media.example/b.jpg' }));
+  assert.match(stream.calls.handle[0].mediaError, /terlalu besar/);
+  assert.equal(cancelled, true);
+  assert.equal(chunks.length, 1, 'berhenti membaca setelah batas terlewati');
+  assert.equal(stream.calls.saves.length, 0);
 });

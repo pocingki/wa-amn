@@ -3,8 +3,11 @@
 // Kunci API AI TIDAK ada di sini: disimpan terpisah di ai-secret.js (tidak masuk riwayat/publicView/audit).
 import { randomBytes } from 'node:crypto';
 import { load, save } from './jsonfile.js';
-import { hasAiKey } from './ai-secret.js';
+import { hasAiKey, hasVisionKey } from './ai-secret.js';
 import { AGENT_DEFAULTS } from './crm-agent.js';
+import { TEMPLATE_DEFAULTS, sanitizeTemplates } from './wa-templates.js';
+import { SURVEY_DEFAULTS, sanitizeSurvey } from './survey.js';
+import { KPI_TARGET_DEFAULTS, sanitizeKpiTargets } from './kpi.js';
 import { normalizeHex, checkBase } from '../public/assets/js/brand-color.js';
 
 const OPENING_LAMA = 'Halo {nama}, selamat datang. Saya {bot}, asisten virtual yang membantu {admin}. Ada yang bisa kami bantu?';
@@ -50,9 +53,15 @@ export const DEFAULTS = {
   sendRateLimitPerMinute: 20,
   maxMediaMB: 16,
   retentionDays: 0, // 0 = simpan selamanya
+  inactiveDays: 90, // Patient tanpa kunjungan Acesio lebih dari N hari -> Inactive
+  waTemplates: structuredClone(TEMPLATE_DEFAULTS), // template Watzap di luar 24 jam (pengingat H-1, survei)
+  survey: { ...SURVEY_DEFAULTS }, // terima kasih + survei setelah kunjungan
+  kpiTargets: { ...KPI_TARGET_DEFAULTS }, // target KPI bulanan (0 = tanpa target)
   notify: { webhookUrl: '', telegramBotToken: '', telegramChatId: '', onHot: true, onDisconnected: true, attentionMinutes: 30 },
   // Kata salam: pesan nomor lama hanya memicu pembuka bila salah satunya muncul di 3 kata pertama ('p' hanya bila seluruh pesan).
   greetingWords: [...GREETING_DEFAULT],
+  // Nomor pilihan "Bicara dengan Admin" di menu pesan pembuka ('' = tidak ada). Hanya berlaku pada balasan pertama setelah pembuka.
+  menuAdminChoice: '',
   // Hanya tampilan nomor: 'digits' (6281381688802) | 'international' (+62 813-8168-8802).
   phoneFormat: 'digits',
   // Balasan AI. Kunci API ada di ai-secret.js, bukan di sini.
@@ -71,6 +80,9 @@ export const DEFAULTS = {
     quotaExhaustedMessage: 'Terima kasih, pesan Anda kami teruskan ke admin.',
     errorMessage: '',
   },
+  // AI analisis foto: membaca nominal bukti transfer saat lead Won. TERPISAH dari balasan chat (penyedia, model, kunci sendiri).
+  // Kunci API ada di ai-secret.js (ai-vision-secret.json).
+  aiVision: { enabled: false, provider: 'anthropic', baseUrl: '', model: '', timeoutMs: 30000 },
   // Agen CRM: formulir data saat lead Hot + follow up DP (maks 2). Lihat src/crm-agent.js.
   crmAgent: structuredClone(AGENT_DEFAULTS),
   // Basis pengetahuan untuk AI: [{ id, title, content, enabled }] (batas di KNOWLEDGE_LIMITS).
@@ -206,6 +218,28 @@ function cleanAi(p, base, strict = true) {
   return a;
 }
 
+// AI analisis foto. Sama ketatnya dengan cleanAi, hanya field yang dikenal.
+function cleanAiVision(p, base, strict = true) {
+  const a = { ...DEFAULTS.aiVision, ...(base && typeof base === 'object' ? base : {}) };
+  const src = p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+  const fail = (e) => { if (strict) throw e; };
+  if ('enabled' in src) a.enabled = !!src.enabled;
+  if ('provider' in src) {
+    if (typeof src.provider === 'string' && AI_PROVIDERS.includes(src.provider.trim())) a.provider = src.provider.trim();
+    else fail(err('VALIDATION', `Penyedia AI analisis foto tidak valid: pilih ${AI_PROVIDERS.join(', ')}.`));
+  }
+  if ('baseUrl' in src) {
+    try { a.baseUrl = checkAiBaseUrl(src.baseUrl); } catch (e) { fail(e); }
+  }
+  if ('model' in src) a.model = oneLine(src.model, 100);
+  if ('timeoutMs' in src) a.timeoutMs = clampInt(src.timeoutMs, 3000, 120000, DEFAULTS.aiVision.timeoutMs);
+  if (strict && a.enabled) {
+    if (!a.model) throw err('VALIDATION', 'Isi nama model sebelum mengaktifkan AI analisis foto.');
+    if (a.provider === 'openai-compatible' && !a.baseUrl) throw err('VALIDATION', "AI analisis foto: penyedia 'openai-compatible' wajib mengisi URL dasar.");
+  }
+  return a;
+}
+
 const fmtNum = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 // Basis pengetahuan. strict=true: lebih dari batas -> galat VALIDATION (isi pengguna tidak dipotong diam-diam).
@@ -301,8 +335,16 @@ function clean(p, base) {
     o.waProvider = p.waProvider.trim();
   }
   for (const k of ['openingMessage', 'fallbackMessage', 'handoverMessage', 'completionMessage']) if (k in p) o[k] = str(p[k], 2000);
+  if ('waTemplates' in p) o.waTemplates = { ...(base?.waTemplates || TEMPLATE_DEFAULTS), ...sanitizeTemplates(p.waTemplates) };
+  if ('survey' in p) o.survey = { ...(base?.survey || SURVEY_DEFAULTS), ...sanitizeSurvey(p.survey) };
+  if ('kpiTargets' in p) o.kpiTargets = { ...(base?.kpiTargets || KPI_TARGET_DEFAULTS), ...sanitizeKpiTargets(p.kpiTargets) };
+  if ('menuAdminChoice' in p) {
+    const v = String(p.menuAdminChoice ?? '').trim();
+    if (v && !/^\d{1,2}$/.test(v)) throw err('VALIDATION', 'Nomor menu admin harus angka 1-99 atau dikosongkan.');
+    o.menuAdminChoice = v;
+  }
   for (const k of ['botEnabled', 'autoTakeoverOnPhoneReply']) if (k in p) o[k] = !!p[k];
-  for (const [k, min, max] of [['botDurationMinutes', 0, 10080], ['adminAutoReturnMinutes', 0, 10080], ['staleMinutes', 1, 1440], ['fallbackCooldownMinutes', 0, 1440], ['sendRateLimitPerMinute', 1, 120], ['maxMediaMB', 1, 64], ['retentionDays', 0, 3650]]) {
+  for (const [k, min, max] of [['botDurationMinutes', 0, 10080], ['adminAutoReturnMinutes', 0, 10080], ['staleMinutes', 1, 1440], ['fallbackCooldownMinutes', 0, 1440], ['sendRateLimitPerMinute', 1, 120], ['maxMediaMB', 1, 64], ['retentionDays', 0, 3650], ['inactiveDays', 1, 3650]]) {
     if (k in p) o[k] = clampInt(p[k], min, max, DEFAULTS[k]);
   }
   if ('phoneFormat' in p) {
@@ -326,6 +368,7 @@ function clean(p, base) {
     o.notify = x;
   }
   if (p.ai && typeof p.ai === 'object' && !Array.isArray(p.ai)) o.ai = cleanAi(p.ai, base.ai, true);
+  if (p.aiVision && typeof p.aiVision === 'object' && !Array.isArray(p.aiVision)) o.aiVision = cleanAiVision(p.aiVision, base.aiVision, true);
   if (p.crmAgent && typeof p.crmAgent === 'object' && !Array.isArray(p.crmAgent)) o.crmAgent = cleanAgent(p.crmAgent, base.crmAgent);
   if ('knowledge' in p) {
     if (!Array.isArray(p.knowledge)) throw err('VALIDATION', 'Basis pengetahuan harus berupa daftar entri.');
@@ -395,7 +438,12 @@ function normalize(saved) {
   delete s.intents; // skema lama: sudah dimigrasikan ke knowledge
   delete s.slangMap;
   s.notify = { ...DEFAULTS.notify, ...(saved.notify && typeof saved.notify === 'object' ? saved.notify : {}) };
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  s.survey = { ...SURVEY_DEFAULTS, ...obj(saved.survey) };
+  s.kpiTargets = { ...KPI_TARGET_DEFAULTS, ...obj(saved.kpiTargets) };
+  s.waTemplates = Object.fromEntries(Object.entries(TEMPLATE_DEFAULTS).map(([k, d]) => [k, { ...d, ...obj(obj(saved.waTemplates)[k]) }]));
   s.ai = cleanAi(saved.ai, DEFAULTS.ai, false);
+  s.aiVision = cleanAiVision(saved.aiVision, DEFAULTS.aiVision, false);
   s.crmAgent = cleanAgent(saved.crmAgent, DEFAULTS.crmAgent);
   s.knowledge = cleanKnowledge(saved.knowledge, false);
   s.greetingWords = Array.isArray(saved.greetingWords) ? cleanGreetingWords(saved.greetingWords) : [...DEFAULTS.greetingWords];
@@ -499,6 +547,7 @@ export function publicView(S) {
   if (v.notify) v.notify.telegramBotToken = t ? MASK + String(t).slice(-4) : '';
   v.waProvider = WA_PROVIDERS.includes(v.waProvider) ? v.waProvider : DEFAULTS.waProvider;
   v.ai.hasKey = hasAiKey(); // hanya boolean: kunci tidak pernah keluar dari server
+  v.aiVision = { ...DEFAULTS.aiVision, ...(v.aiVision || {}), hasKey: hasVisionKey() };
   v.convia = conviaInfo();
   v.watzap = watzapInfo();
   return v;

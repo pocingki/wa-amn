@@ -65,6 +65,12 @@ if (!auth.hasUsers() && process.env.ALLOW_NO_AUTH !== '1') {
   process.exit(1);
 }
 if (auth.openMode()) console.warn('[auth] PERINGATAN: ALLOW_NO_AUTH=1 dan belum ada pengguna, dashboard terbuka tanpa login.');
+// Pemeriksaan konfigurasi production (hanya peringatan; tidak menghentikan server).
+if (process.env.NODE_ENV === 'production') {
+  if (!String(process.env.DATA_KEY || '').trim()) console.warn('[config] PERINGATAN: DATA_KEY kosong. Data pelanggan & kunci integrasi tersimpan tanpa enkripsi. Lihat docs/BACKUP-RESTORE.md.');
+  if (!String(process.env.BACKUP_COPY_DIR || '').trim()) console.warn('[config] PERINGATAN: BACKUP_COPY_DIR kosong. Cadangan hanya ada di disk yang sama dengan database.');
+  if (process.env.TRUST_PROXY === undefined || process.env.TRUST_PROXY === '0') console.warn('[config] Catatan: TRUST_PROXY=0. Bila diakses lewat reverse proxy/tunnel, set TRUST_PROXY=1.');
+}
 
 // ---------------------------------------------------------------- WhatsApp (opsional)
 
@@ -472,6 +478,33 @@ process.on('unhandledRejection', (err) => {
 
 setInterval(() => auth.cleanupSessions(), 10 * 60_000).unref();
 
+// Patient tanpa kunjungan lebih dari N hari (Pengaturan: inactiveDays, bawaan 90) -> Inactive. Dicek tiap jam.
+// Survei setelah kunjungan: kunjungan baru dari Acesio -> jadwalkan (visit + 12 jam, jam tenang, batas 24 jam).
+try {
+  const [pv, sv, st, setm] = await Promise.all([import('./src/patient-visits.js'), import('./src/survey.js'), import('./src/store.js'), import('./src/settings.js')]);
+  pv.onNewVisit((lead) => {
+    const S = setm.get();
+    if (!sv.surveyCfg(S).enabled || !lead?.lastVisitAt) return;
+    st.update(lead.id, { survey: sv.planSurvey(lead, lead.lastVisitAt, S) });
+  });
+} catch (e) { console.error('[survei] kait kunjungan tidak aktif:', e?.message || e); }
+
+// Migrasi sekali jalan: Data Leads "Existing" -> status Patient (backup database dibuat dulu).
+try {
+  const [pv, dbm] = await Promise.all([import('./src/patient-visits.js'), import('./src/db.js')]);
+  const m = pv.migrateExistingToPatient({ db: dbm });
+  if (m.ran && m.changed) console.log(`[crm] migrasi: ${m.changed} lead Existing -> Patient (backup dibuat lebih dulu)`);
+} catch (e) { console.error('[crm] migrasi Existing -> Patient dilewati:', e?.message || e); }
+
+if (process.env.DISABLE_INACTIVE_CHECK !== '1') {
+  const runInactive = async () => {
+    try { const n = (await import('./src/patient-visits.js')).refreshInactive(); if (n) console.log(`[crm] ${n} lead menjadi Inactive`); }
+    catch (e) { console.error('[crm] cek Inactive gagal:', e?.message || e); }
+  };
+  setTimeout(runInactive, 15_000).unref();
+  setInterval(runInactive, 3600_000).unref();
+}
+
 // Follow up DP otomatis (agen CRM). Mati bila agen CRM tidak diaktifkan di Pengaturan.
 let followUps = null;
 async function startFollowUps() {
@@ -483,11 +516,28 @@ async function startFollowUps() {
     ]);
     followUps = createRunner({
       convs, getSettings: settings.get, send: (jid, text) => waMod.sendText(jid, text), emit: events.emit,
+      sendTemplate: (jid, name, lang, param) => waMod.sendTemplate(jid, name, lang, param),
       findLead: (c) => (c.phone && leads.findByPhone(c.phone)) || (c.lid && leads.findByLid?.(c.lid)) || null,
       log: (...a) => console.warn('[follow-up]', ...a),
     });
     followUps.start();
   } catch (e) { console.error('[follow-up] tidak aktif:', e?.name || 'galat'); }
+}
+
+// Pengirim survei (butuh WhatsApp). Tiap menit.
+async function startSurveys() {
+  if (process.env.DISABLE_WA === '1' || !waMod?.sendText) return;
+  try {
+    const [{ createSurveyRunner }, convs, leads, settings, events] = await Promise.all([
+      import('./src/survey.js'), import('./src/conversations.js'), import('./src/store.js'), import('./src/settings.js'), import('./src/events.js'),
+    ]);
+    createSurveyRunner({
+      leads, convs, getSettings: settings.get, emit: events.emit,
+      sendText: (jid, text) => waMod.sendText(jid, text),
+      sendTemplate: (jid, name, lang, param) => waMod.sendTemplate(jid, name, lang, param),
+      log: (...a) => console.warn('[survei]', ...a),
+    }).start();
+  } catch (e) { console.error('[survei] tidak aktif:', e?.name || 'galat'); }
 }
 
 // Ajukan ulang otomatis + sinkron keputusan Acesio (terima/tolak). Tidak bergantung pada koneksi WhatsApp.
@@ -506,5 +556,6 @@ server.listen(PORT, BIND_HOST, () => {
   waMod?.start?.().catch(console.error);
   connect.start();
   startFollowUps();
+  startSurveys();
   startAcesioSync();
 });

@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { processIncoming, onStatusUpdate, resendMessage, handleIncoming, makeRealDeps, customerKeyOf, cleanWaName } from '../src/bot-pipeline.js';
-import { createTester } from '../src/bot-tester.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// Folder data sementara: tes TIDAK boleh membaca data/settings.json milik instance lokal (mis. AI aktif).
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-pipeline-'));
+const { processIncoming, onStatusUpdate, resendMessage, handleIncoming, makeRealDeps, customerKeyOf, cleanWaName } = await import('../src/bot-pipeline.js');
+const { createTester } = await import('../src/bot-tester.js');
 
 const NOW = 1_700_000_000_000;
 const S = {
@@ -492,4 +498,48 @@ test('tester tanpa AI aktif = perilaku lama (tidak memuat modul AI)', async () =
   const tester = createTester({ settings: { get: () => ({ ...SAI, ai: { enabled: false } }) }, plan: planOf(aiSlot) });
   const r = await tester.testerSend('628130000010', 'tanya');
   assert.deepEqual(r.replies.map((m) => m.replyKind), ['fallback']);
+});
+
+// ---------- keluhan dari tanda AI (MOCK) ----------
+test('keluhan: meta AI tersimpan ke lead; profil dikirim ke AI; tanda bahaya -> admin ambil alih + perlu perhatian', async () => {
+  const leads = [{ id: 'L1', phone: '6281', lid: null, name: 'Budi', data: {}, status: 'Warm Leads' }];
+  const ai = fakeAi([{ ok: true, text: 'Semoga lekas membaik ya Kak. Sudah berapa lama?', meta: { complaint: { category: 'Nyeri punggung', story: 'sakit saat duduk', duration: '' }, emergency: null } }]);
+  const h = mk({ S: SAI, leads, ai, plan: planOf(aiSlot) });
+  await processIncoming(M({ text: 'punggung saya sakit kalau duduk lama' }), h.d);
+  assert.deepEqual(h.sent, ['Semoga lekas membaik ya Kak. Sudah berapa lama?']);
+  assert.equal(leads[0].complaint.category, 'Nyeri punggung');
+  assert.equal(leads[0].complaint.by, 'ai');
+  assert.match(ai.calls[0].profile, /belum diketahui/);
+  assert.match(ai.calls[0].profile, /Warm Leads/);
+  assert.ok(!JSON.stringify(ai.calls[0].profile).includes('Budi'), 'profil tanpa nama');
+
+  const ai2 = fakeAi([{ ok: true, text: 'Mohon segera ke IGD terdekat ya Kak, admin kami akan menghubungi.', meta: { complaint: null, emergency: 'nyeri dada' } }]);
+  const h2 = mk({ S: SAI, leads, ai: ai2, plan: planOf(aiSlot) });
+  await processIncoming(M({ text: 'dada saya nyeri sekali sampai sesak' }), h2.d);
+  const conv = h2.st.get('6281');
+  assert.equal(conv.mode, 'admin');
+  assert.equal(conv.needsAttention, true);
+  assert.match(conv.attentionReason, /Tanda bahaya keluhan: nyeri dada/);
+  assert.equal(leads[0].complaintEmergency.reason, 'nyeri dada');
+  assert.match(ai2.calls[0].profile, /Keluhan sudah tercatat/);
+});
+
+// ---------- jawaban survei (MOCK) ----------
+test('survei: jawaban "4 1" dicatat, balasan maaf, perlu perhatian, tanpa AI; teks biasa tetap ke AI', async () => {
+  const leads = [{ id: 'S1', phone: '6281', lid: null, name: 'Sinta', data: {}, survey: { status: 'sent', sentAt: NOW - 3600e3, visitAt: NOW - 13 * 3600e3 } }];
+  const ai = fakeAi([{ ok: true, text: 'Jawaban AI' }]);
+  const h = mk({ S: { ...SAI, survey: { enabled: true } }, leads, ai, plan: planOf(aiSlot) });
+  h.d.ingest = () => ({ created: false, ignored: false, lead: leads[0], changes: [] });
+  await processIncoming(M({ text: '4 1' }), h.d);
+  assert.equal(ai.calls.length, 0, 'AI tidak dipanggil untuk jawaban survei');
+  assert.equal(leads[0].survey.status, 'answered');
+  assert.equal(leads[0].survey.condition, 4);
+  assert.equal(leads[0].survey.bad, true);
+  assert.match(h.sent[0], /admin kami akan segera menghubungi/);
+  const conv = h.st.get('6281');
+  assert.equal(conv.needsAttention, true);
+  assert.match(conv.attentionReason, /Survei buruk/);
+  // setelah dijawab, pesan berikutnya kembali normal (AI)
+  await processIncoming(M({ text: '2 5' }), h.d);
+  assert.equal(ai.calls.length, 1);
 });

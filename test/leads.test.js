@@ -140,9 +140,19 @@ const legacy = { ...c1.lead, status: 'Hot Leads', lastMessageAt: 1000 };
 delete legacy.transactionCount;
 delete legacy.transactionCycles; // lead lama sungguhan tidak punya field siklus
 assert.equal(classify(legacy, { text: 'sudah transfer lagi', ts: 1000 + 31 * H24, customerCount: 5 }).lead.dataType, 'Existing');
-// Existing diubah manual lalu chat -> langsung Hot
+// Existing (lama) tidak lagi menjadikan Hot: konsep pelanggan lama kini Patient/Inactive dari data kunjungan Acesio
 const ex = classify({ ...c1.lead, dataType: 'Existing', dataTypeManual: true }, { text: 'halo', ts: 2000, customerCount: 2 });
-assert.equal(ex.lead.status, 'Hot Leads');
+assert.equal(ex.lead.status, 'Cold Leads');
+// Patient tidak turun ke Cold/Warm saat chat, tetapi naik ke Hot bila ada sinyal transaksi
+const pt = { ...c1.lead, status: 'Patient', hotStage: null };
+assert.equal(classify(pt, { text: 'berapa harga terapinya?', ts: 2000, customerCount: 9 }).lead.status, 'Patient');
+assert.equal(classify(pt, { text: 'sudah transfer kak', ts: 2000, customerCount: 9 }).lead.status, 'Hot Leads');
+// Inactive yang chat lagi -> Warm (pasien lama kembali)
+const ia = classify({ ...c1.lead, status: 'Inactive', hotStage: null }, { text: 'halo kak', ts: 2000, customerCount: 9 });
+assert.equal(ia.lead.status, 'Warm Leads');
+assert.match(ia.lead.statusReason, /Pasien lama/);
+// Klien: Warm = sudah bertanya harga atau layanan (cukup sekali)
+assert.equal(classify(c1.lead, { text: 'layanannya apa saja kak', ts: 2000, customerCount: 2 }).lead.status, 'Warm Leads');
 // nilai manual tidak ditimpa sistem (transaksi tetap dihitung)
 const ms = classify({ ...c1.lead, statusManual: true }, { text: 'booking', ts: 2000, customerCount: 5 });
 assert.equal(ms.lead.status, 'Cold Leads');

@@ -34,6 +34,8 @@ const DEFAULT_INTENT = {
   price: ['harga', 'biaya', 'tarif', 'berapa', 'diskon', 'promo'],
   schedule: ['jadwal', 'jam buka', 'jam praktek', 'jam praktik', 'jam berapa', 'slot', 'tersedia', 'kosong'],
   location: ['lokasi', 'alamat', 'dimana', 'di mana', 'maps', 'letak', 'cabang'],
+  // Klien: Warm = sudah bertanya layanan atau harga.
+  service: ['layanan', 'treatment', 'terapi apa', 'program terapi', 'fisioterapi', 'paket'],
 };
 const FILLERS = ['kak', 'kakak', 'kk', 'min', 'admin', 'halo', 'hai', 'hi', 'permisi', 'mba', 'mbak', 'mas', 'bu', 'ibu', 'pak', 'bapak', 'dok', 'dokter', 'om', 'tante', 'oke', 'ok', 'ya', 'nah', 'eh', 'oh', 'terus', 'lalu', 'maaf'];
 const MEDIA_KINDS = new Set(['image', 'document', 'video']);
@@ -57,6 +59,8 @@ const R = {
   warmLegacy: (n, after) => `Percakapan lebih dari ${after} pesan (${n} pesan dari customer)`,
   hot: (w) => `Ada sinyal transaksi: ${w.join(', ')}`,
   hotExisting: 'Customer lama (sudah pernah transaksi lebih dari sekali)',
+  warmAsk: 'Menanyakan harga atau layanan',
+  returning: 'Pasien lama (Inactive) kembali menghubungi',
   new: 'Pesan masuk pertama kali dari nomor ini',
   existing: (n) => `Customer pernah booking/transfer dan melakukannya lagi (transaksi ke-${n})`,
   candidate: 'Gambar/dokumen setelah pembahasan pembayaran',
@@ -316,12 +320,14 @@ export function markTransactionDone(lead, ts = Date.now()) {
 function intentFlags(flags, text, config) {
   const words = { ...DEFAULT_INTENT, ...(config.warmIntentWords || {}) };
   const out = { ...flags };
-  const map = { price: 'askedPrice', schedule: 'askedSchedule', location: 'askedLocation' };
+  const map = { price: 'askedPrice', schedule: 'askedSchedule', location: 'askedLocation', service: 'askedService' };
   for (const [kind, flag] of Object.entries(map)) {
-    if (!out[flag] && words[kind].some((w) => wordRe(w, 'iu').test(text))) out[flag] = true;
+    if (!out[flag] && (words[kind] || []).some((w) => wordRe(w, 'iu').test(text))) out[flag] = true;
   }
   return out;
 }
+
+const asksPriceOrService = (f) => !!(f && (f.askedPrice || f.askedService));
 
 function warmCompute(flags, count, dataCount, ws) {
   const reasons = [];
@@ -331,6 +337,7 @@ function warmCompute(flags, count, dataCount, ws) {
   if (flags.askedPrice) { score += ws.askedPrice; reasons.push('Menanyakan harga'); }
   if (flags.askedSchedule) { score += ws.askedSchedule; reasons.push('Menanyakan jadwal'); }
   if (flags.askedLocation) { score += ws.askedLocation; reasons.push('Menanyakan lokasi'); }
+  if (flags.askedService) reasons.push('Menanyakan layanan');
   const fld = Math.min(ws.maxFieldScore, dataCount * ws.perAnsweredField);
   if (fld > 0) { score += fld; reasons.push(`${dataCount} data terisi`); }
   return { score, reasons };
@@ -372,10 +379,10 @@ export function classify(prev, msg = {}, config = getConfig()) {
     const count = Math.max(1, Math.floor(Number(customerCount)) || 1);
     const flags = intentFlags({}, text, config);
     const w = warmCompute(flags, count, Object.keys(msg.data || {}).length, ws);
-    const warm = useScore ? w.score >= ws.threshold : count > warmAfter;
+    const warm = asksPriceOrService(flags) || (useScore ? w.score >= ws.threshold : count > warmAfter);
     const status = sig.strong.length ? 'Hot Leads' : warm ? 'Warm Leads' : 'Cold Leads';
     const statusReason = sig.strong.length ? R.hot(sig.strong)
-      : warm ? (useScore ? R.warmScore(w.score, ws.threshold, w.reasons) : R.warmLegacy(count, warmAfter)) : R.cold;
+      : warm ? (asksPriceOrService(flags) ? R.warmAsk : useScore ? R.warmScore(w.score, ws.threshold, w.reasons) : R.warmLegacy(count, warmAfter)) : R.cold;
     const cycles = sig.signals.length ? applySignals([], sig.signals, ts, S) : [];
     const lead = {
       phone: phone || null, lid: lid || null, name: waName, waName, platform: det.platform, keyword: keywords.join(', '), firstMessage: text,
@@ -425,7 +432,9 @@ export function classify(prev, msg = {}, config = getConfig()) {
     const before = lead.status;
     let reason = null;
     if (sig.strong.length) { lead.status = 'Hot Leads'; reason = R.hot(sig.strong); lead.hotStage = lead.hotStage || 'Follow Up'; }
-    else if (lead.dataType === 'Existing') { lead.status = 'Hot Leads'; reason = R.hotExisting; lead.hotStage = lead.hotStage || 'Follow Up'; }
+    else if (before === 'Patient') { /* Patient tidak turun ke Cold/Warm; naik ke Hot hanya lewat sinyal transaksi */ }
+    else if (before === 'Inactive') { lead.status = 'Warm Leads'; reason = R.returning; }
+    else if (before === 'Cold Leads' && asksPriceOrService(lead.warmFlags)) { lead.status = 'Warm Leads'; reason = R.warmAsk; }
     else if (before === 'Cold Leads' && (useScore ? w.score >= ws.threshold : count > warmAfter)) {
       lead.status = 'Warm Leads';
       reason = useScore ? R.warmScore(w.score, ws.threshold, w.reasons) : R.warmLegacy(count, warmAfter);

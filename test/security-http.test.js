@@ -629,3 +629,37 @@ test('unhandledRejection: dicatat lalu proses keluar rapi (kode 1); SIGINT kelua
     assert.match(T.log, /berhenti \(SIGINT\)/);
   }
 });
+
+test('Lockout: akun admin diserang melewati batas username-saja -> IP penyerang baru diblokir, IP admin yang dikenal tetap bisa login', async () => {
+  const S = await start({ env: { TRUST_PROXY: '1', LOGIN_USER_MAX_FAILS: '3' } });
+  try {
+    const via = (ip) => ({ 'x-forwarded-for': ip });
+    // admin pernah login sukses dari IP kantor
+    assert.equal((await call(S, '/api/me', { auth: basic('admin', PASS), headers: via('10.9.0.1') })).status, 200);
+    // serangan tersebar: tiap IP satu tebakan; kegagalan ke-3 mengaktifkan kunci username-saja
+    for (let i = 0; i < 3; i++) {
+      assert.equal((await call(S, '/api/me', { auth: basic('admin', 'tebak' + i), headers: via(`10.9.1.${i}`) })).status, 401);
+    }
+    const attacker = await call(S, '/api/me', { auth: basic('admin', 'tebak-x'), headers: via('10.9.1.200') });
+    assert.equal(attacker.status, 429, 'IP baru ditahan selama akun diserang (perlindungan brute-force tetap ada)');
+    const office = await call(S, '/api/me', { auth: basic('admin', PASS), headers: via('10.9.0.1') });
+    assert.equal(office.status, 200, 'admin dari IP yang dikenal tidak ikut terkunci');
+    // salah ketik admin dari IP dikenal tidak membuat akun terkunci untuk dirinya sendiri
+    assert.equal((await call(S, '/api/me', { auth: basic('admin', 'typo'), headers: via('10.9.0.1') })).status, 401);
+    assert.equal((await call(S, '/api/me', { auth: basic('admin', PASS), headers: via('10.9.0.1') })).status, 200);
+  } finally {
+    await stop(S);
+  }
+});
+
+test('TRUST_PROXY=0 di balik proxy: server memberi peringatan sekali di log', async () => {
+  const S = await start({ env: { TRUST_PROXY: '0' } });
+  try {
+    await call(S, '/api/me', { auth: basic('admin', 'salah'), headers: { 'x-forwarded-for': '198.51.100.9', 'x-forwarded-proto': 'https' } });
+    await call(S, '/api/me', { auth: basic('admin', 'salah'), headers: { 'x-forwarded-for': '198.51.100.9' } });
+    const n = (S.log.match(/TRUST_PROXY=0/g) || []).length;
+    assert.equal(n, 1, 'peringatan muncul tepat sekali');
+  } finally {
+    await stop(S);
+  }
+});

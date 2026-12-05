@@ -1,5 +1,8 @@
 # Laporan Validasi End-to-End — WA-AMN ↔ WhatsApp ↔ Acesio
 
+> **DOKUMEN HISTORIS (per 5 Des 2026).** Ditulis saat sistem masih memakai Baileys (WhatsApp Web, scan QR). Baileys sudah dihapus; WhatsApp kini lewat API resmi Watzap (bawaan) atau Convia. Kondisi terkini: `docs/AUDIT-SERAH-TERIMA.md`, `docs/INTEGRASI-WATZAP.md`, `docs/PANDUAN-ADMIN.md`.
+
+
 Tanggal: 14 November 2026 · Lingkungan: sandbox cloud (tanpa akses ke `web.whatsapp.com`, tanpa `ACESIO_URL`/`ACESIO_BOT_KEY`, tanpa nomor uji).
 
 **Aturan pelaporan:** `REAL` = diuji ke layanan sungguhan. `MOCK` = diuji ke simulasi lokal (server Acesio palsu / WhatsApp palsu) dan **bukan** bukti bahwa integrasi nyata berhasil. `BLOCKED` = tidak bisa dijalankan; kebutuhan dijelaskan. Tidak ada pesan dikirim ke pihak ketiga, tidak ada data pelanggan dihapus, tidak ada kredensial produksi dipakai.

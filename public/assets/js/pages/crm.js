@@ -3,13 +3,14 @@
 import { $, api, send, esc, field, INP, BTN, BTN_DARK, BTN_LIGHT, modal, toast } from '../lib.js';
 
 const PERIOD = { day: 'Hari Ini', week: '7 Hari Terakhir', month: 'Bulan Ini', year: 'Tahun Ini' };
-const ST = { 'Cold Leads': 'bg-blue-50 text-blue-700', 'Warm Leads': 'bg-amber-50 text-amber-700', 'Hot Leads': 'bg-red-50 text-red-700' };
-const DT = { New: 'bg-brand-50 text-brand-800', Existing: 'bg-gray-100 text-gray-600' };
+const ST = { 'Cold Leads': 'bg-blue-50 text-blue-700', 'Warm Leads': 'bg-amber-50 text-amber-700', 'Hot Leads': 'bg-red-50 text-red-700', Patient: 'bg-emerald-50 text-emerald-700', Inactive: 'bg-gray-100 text-gray-600' };
 const TIP = {
   total: 'Total = lead yang DIBUAT pada periode ini.',
   cold: 'Cold = lead yang masuk status Cold pada periode ini.',
   warm: 'Warm = lead yang masuk status Warm pada periode ini.',
   hot: 'Hot = lead yang menjadi Hot pada periode ini (termasuk lead yang dibuat pada periode sebelumnya).',
+  patient: 'Patient = customer yang kunjungannya tercatat di Acesio pada periode ini.',
+  inactive: 'Inactive = pasien yang tidak berkunjung melewati batas hari (Pengaturan) dan berubah status pada periode ini.',
   rate: 'Rate Konversi = lead yang dibuat pada periode ini dan SEKARANG berstatus Hot, dibagi total lead yang dibuat pada periode ini.',
 };
 const SORT_OPTS = [
@@ -20,7 +21,7 @@ const SORT_OPTS = [
   ['platform', 'asc', 'Sumber (A-Z)'], ['platform', 'desc', 'Sumber (Z-A)'],
 ];
 const PAGE_SIZE = 25;
-const DEFAULT_F = { q: '', status: '', platform: '', dataType: '', awaiting: false, overdue: false, blocked: false, sort: 'lastContactAt', dir: 'desc', page: 1 };
+const DEFAULT_F = { q: '', status: '', platform: '', dataType: '', assignee: '', complaint: '', survey: '', awaiting: false, overdue: false, blocked: false, sort: 'lastContactAt', dir: 'desc', page: 1 };
 
 // Format nomor untuk TAMPILAN saja (salinan sederhana dari kontrak formatPhone; data kanonik tetap angka).
 export function formatPhone(phone, mode = 'digits') {
@@ -91,6 +92,13 @@ export async function mount(el) {
   if (!alive) return;
 
   el.innerHTML = `<div class="space-y-8">
+  <section class="card space-y-4" aria-label="KPI bulanan">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 class="text-lg font-bold">KPI Bulanan</h2><p class="text-xs text-gray-500">Aktual vs target (target diatur di Pengaturan &gt; Notifikasi &amp; data). Hijau = tercapai, merah = belum, abu-abu = tanpa target / belum ada data.</p></div>
+      <input id="kpi-month" type="month" class="${INP} !w-auto" aria-label="Bulan KPI">
+    </div>
+    <div id="kpi-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3"><p class="text-sm text-gray-400">Memuat KPI...</p></div>
+  </section>
   <section class="space-y-6" aria-label="Statistik lead">
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-gray-200 pb-4">
       <div><h2 class="text-2xl font-bold tracking-tight">Dashboard Laporan Analytics</h2><p class="text-sm text-gray-500">Ringkasan lead otomatis dari percakapan WhatsApp</p><p id="range" class="text-xs text-gray-400 mt-1"></p></div>
@@ -99,11 +107,13 @@ export async function mount(el) {
           .map(([k, v]) => `<button type="button" data-p="${k}" aria-pressed="${k === 'day'}" class="seg-btn">${v}</button>`).join('')}
       </div>
     </div>
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
       ${card('Total Leads', 'k-total', 'text-brand-800', '0% vs periode lalu', TIP.total)}
       ${card('Cold Leads', 'k-cold', 'text-sky-600', 'Masuk status Cold', TIP.cold)}
       ${card('Warm Leads', 'k-warm', 'text-amber-500', 'Masuk status Warm', TIP.warm)}
       ${card('Hot Leads', 'k-hot', 'text-red-600', 'Menjadi Hot pada periode', TIP.hot)}
+      ${card('Patient', 'k-patient', 'text-emerald-600', 'Kunjungan tercatat pada periode', TIP.patient)}
+      ${card('Inactive', 'k-inactive', 'text-gray-500', 'Menjadi Inactive pada periode', TIP.inactive)}
       ${card('Rate Konversi', 'k-rate', 'text-brand-700', 'Lead periode ini yang kini Hot', TIP.rate)}
     </div>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -130,7 +140,9 @@ export async function mount(el) {
         <input id="f-q" type="search" class="${INP} !w-56" placeholder="Cari nama, nomor, keyword" aria-label="Cari nama, nomor, atau keyword" autocomplete="off">
         <select id="f-source" class="${INP} !w-auto" aria-label="Filter sumber"><option value="">Semua Sumber Leads</option></select>
         <select id="f-status" class="${INP} !w-auto" aria-label="Filter status"><option value="">Semua Status Leads</option></select>
-        <select id="f-data" class="${INP} !w-auto" aria-label="Filter data leads"><option value="">Semua Data</option></select>
+        <select id="f-complaint" class="${INP} !w-auto" aria-label="Filter keluhan"><option value="">Semua keluhan</option></select>
+        <select id="f-survey" class="${INP} !w-auto" aria-label="Filter survei"><option value="">Semua survei</option><option value="answered">Survei dijawab</option><option value="bad">Survei perlu perhatian</option><option value="pending">Survei menunggu jawaban</option></select>
+        <select id="f-assignee" class="${INP} !w-auto" aria-label="Filter penanggung jawab"><option value="">Semua penanggung jawab</option></select>
         <select id="f-sort" class="${INP} !w-auto" aria-label="Urutkan">${SORT_OPTS.map(([s, d, t]) => `<option value="${s}:${d}">${t}</option>`).join('')}</select>
         ${check('f-awaiting', 'Perlu dibalas')}${check('f-overdue', 'Follow-up lewat')}${check('f-blocked', 'Tampilkan terblokir')}
       </div>
@@ -164,6 +176,9 @@ export async function mount(el) {
     if (t.id === 'f-source') f.platform = t.value;
     else if (t.id === 'f-status') f.status = t.value;
     else if (t.id === 'f-data') f.dataType = t.value;
+    else if (t.id === 'f-assignee') f.assignee = t.value;
+    else if (t.id === 'f-complaint') f.complaint = t.value;
+    else if (t.id === 'f-survey') f.survey = t.value;
     else if (t.id === 'f-sort') [f.sort, f.dir] = t.value.split(':');
     else if (t.id === 'f-awaiting') f.awaiting = t.checked;
     else if (t.id === 'f-overdue') f.overdue = t.checked;
@@ -179,7 +194,8 @@ export async function mount(el) {
   };
   $('#list-area').onclick = onListClick;
 
-  await Promise.all([loadList(), loadStats(), loadAcsQueue()]);
+  $('#kpi-month')?.addEventListener('change', () => loadKpi());
+  await Promise.all([loadList(), loadStats(), loadAcsQueue(), loadKpi()]);
   if (!alive) return;
   document.addEventListener('visibilitychange', onVisibility);
   document.addEventListener('copy', onCopy);
@@ -210,7 +226,7 @@ function onCopy(e) {
 // ---------- polling ----------
 function startTimers() {
   if (!listTimer) listTimer = setInterval(() => loadList(), 5000);
-  if (!statsTimer) statsTimer = setInterval(() => { loadStats(); loadAcsQueue(); }, 15000);
+  if (!statsTimer) statsTimer = setInterval(() => { loadStats(); loadAcsQueue(); loadKpi(); }, 15000);
 }
 function stopTimers() {
   clearInterval(listTimer); clearInterval(statsTimer);
@@ -219,7 +235,7 @@ function stopTimers() {
 function onVisibility() {
   if (!alive) return;
   if (document.hidden) { stopTimers(); return; }
-  startTimers(); loadList(); loadStats(); loadAcsQueue();
+  startTimers(); loadList(); loadStats(); loadAcsQueue(); loadKpi();
 }
 
 function qs(withPage = true) {
@@ -228,6 +244,9 @@ function qs(withPage = true) {
   if (f.status) p.set('status', f.status);
   if (f.platform) p.set('platform', f.platform);
   if (f.dataType) p.set('dataType', f.dataType);
+  if (f.assignee) p.set('assignee', f.assignee);
+  if (f.complaint) p.set('complaint', f.complaint);
+  if (f.survey) p.set('survey', f.survey);
   if (f.awaiting) p.set('awaiting', '1');
   if (f.overdue) p.set('overdue', '1');
   if (f.blocked) p.set('blocked', '1');
@@ -244,10 +263,12 @@ async function loadList() {
     if (!alive || seq !== listSeq) return;
     tz = d.tz || tz;
     f.page = d.page;
-    meta = { statuses: d.statuses, dataTypes: d.dataTypes, hotStages: d.hotStages || [], platforms: d.platforms };
+    meta = { statuses: d.statuses, dataTypes: d.dataTypes, hotStages: d.hotStages || [], platforms: d.platforms, assignees: d.assignees || [] };
+    fillAssignee(d.assignees || [], d.myTasks || 0);
+    fillComplaint(d.complaintCategories || []);
+    if ($('#f-survey')) $('#f-survey').value = f.survey || '';
     fillSelect('#f-source', d.platforms, f.platform);
     fillSelect('#f-status', d.statuses, f.status);
-    fillSelect('#f-data', d.dataTypes, f.dataType);
     const sortSel = $('#f-sort');
     if (sortSel) sortSel.value = `${f.sort}:${f.dir}`;
     const key = JSON.stringify(d);
@@ -272,6 +293,30 @@ async function loadStats() {
   } catch (e) { console.error(e); }
 }
 
+// Filter penanggung jawab: Tugas saya (jumlah tugas aktif), belum ditugaskan, atau nama pengguna.
+function fillAssignee(names, mine) {
+  const s = $('#f-assignee');
+  if (!s) return;
+  const k = names.join('|') + '#' + mine;
+  if (s.dataset.k === k) return;
+  s.dataset.k = k;
+  s.innerHTML = `<option value="">Semua penanggung jawab</option><option value="me">Tugas saya (${mine})</option><option value="none">Belum ditugaskan</option>`
+    + names.map((n) => `<option value="${esc(n.toLowerCase())}">${esc(n)}</option>`).join('');
+  s.value = f.assignee || '';
+}
+
+function fillComplaint(cats) {
+  const s = $('#f-complaint');
+  if (!s) return;
+  const k = cats.join('|');
+  if (s.dataset.k !== k) {
+    s.dataset.k = k;
+    s.innerHTML = '<option value="">Semua keluhan</option><option value="any">Keluhan diketahui</option><option value="none">Keluhan belum diketahui</option>'
+      + cats.map((c) => `<option value="${esc(c.toLowerCase())}">${esc(c)}</option>`).join('');
+  }
+  s.value = f.complaint || '';
+}
+
 function fillSelect(id, arr, cur) {
   const sel = $(id);
   if (!sel) return;
@@ -291,9 +336,37 @@ function bars(rows) {
     <div class="h-2.5 bg-gray-100 rounded-full overflow-hidden"><div class="h-full ${r.color} rounded-full" style="width:${(r.value / max) * 100}%"></div></div></div>`).join('')}</div>`;
 }
 
+// ---------- KPI bulanan ----------
+const KPI_STATE = {
+  achieved: ['text-emerald-600', 'Tercapai'], below: ['text-red-600', 'Belum tercapai'],
+  notarget: ['text-gray-500', 'Tanpa target'], nodata: ['text-gray-400', 'Belum ada data'],
+};
+const kpiFmt = (k, v) => (v == null ? '-' : k === 'revenue' ? 'Rp ' + Number(v).toLocaleString('id-ID') : (k === 'bookingConversion' || k === 'repeatRate') ? `${v}%` : Number(v).toLocaleString('id-ID'));
+async function loadKpi() {
+  if (!alive) return;
+  const inp = $('#kpi-month');
+  try {
+    const d = await api('/api/leads/kpi' + (inp?.value ? '?month=' + encodeURIComponent(inp.value) : ''));
+    if (!alive) return;
+    if (inp && !inp.value) inp.value = d.month;
+    const g = $('#kpi-grid');
+    if (!g) return;
+    const key = JSON.stringify(d.items);
+    if (g.dataset.k === key) return; // tidak berubah: jangan render ulang (cegah kedip tiap 15 detik)
+    g.dataset.k = key;
+    g.innerHTML = d.items.map((it) => {
+      const [cls, txt] = KPI_STATE[it.state] || KPI_STATE.nodata;
+      const tgt = it.target ? `Target ${kpiFmt(it.key, it.target)}` : (it.note || 'Target belum diatur');
+      return `<div class="rounded-xl border border-gray-200 p-3"><div class="text-xs text-gray-500">${esc(it.label)}</div>`
+        + `<div class="text-2xl font-bold ${cls}">${esc(kpiFmt(it.key, it.value))}</div>`
+        + `<div class="text-xs text-gray-500">${esc(tgt)}</div><div class="text-xs font-medium ${cls}">${esc(txt)}</div></div>`;
+    }).join('');
+  } catch (e) { console.error(e); }
+}
+
 function renderStats(s) {
   if (!$('#k-total')) return;
-  $('#k-total').textContent = s.total; $('#k-cold').textContent = s.cold; $('#k-warm').textContent = s.warm; $('#k-hot').textContent = s.hot;
+  $('#k-total').textContent = s.total; $('#k-cold').textContent = s.cold; $('#k-warm').textContent = s.warm; $('#k-hot').textContent = s.hot; $('#k-patient').textContent = s.patient ?? 0; $('#k-inactive').textContent = s.inactive ?? 0;
   $('#k-rate').textContent = Number(s.cohortHotRate || 0).toFixed(1) + '%';
   // perbandingan disembunyikan bila periode lalu kosong (perilaku lama)
   $('#k-delta').textContent = !s.prevTotal ? (s.total === 0 ? '0% vs periode lalu' : 'Belum ada data periode lalu')
@@ -315,7 +388,7 @@ function renderStats(s) {
 }
 
 // ---------- tabel + kartu ----------
-const SORTABLE = [['name', 'Nama / No WA'], ['platform', 'Sumber'], ['status', 'Status Lead'], [null, 'Data Leads'], ['lastContactAt', 'Kontak Terakhir'], [null, 'Follow-up'], [null, 'Aksi']];
+const SORTABLE = [['name', 'Nama / No WA'], ['platform', 'Sumber'], ['status', 'Status Lead'], [null, 'Kunjungan'], ['lastContactAt', 'Kontak Terakhir'], [null, 'Follow-up'], [null, 'Aksi']];
 
 function head() {
   return SORTABLE.map(([key, text]) => {
@@ -332,12 +405,59 @@ const phoneSpan = (p) => `<span data-phone="${esc(p)}">${esc(fmtPhone(p))}</span
 const hotCand = (l) => l.hotCandidate && l.status !== 'Hot Leads';
 const pill = (text, cls, title = '') => `<span ${title ? `title="${esc(title)}"` : ''} class="inline-block px-2 py-0.5 rounded-full text-[11px] font-medium ${cls}">${esc(text)}</span>`;
 
+// Survei setelah kunjungan: kondisi 1-4, kepuasan 1-5.
+function surveyPill(l) {
+  const s = l.survey;
+  if (!s) return '';
+  if (s.answeredAt) return pill(`Survei: kondisi ${s.condition ?? '-'}, puas ${s.satisfaction ?? '-'}`, s.bad ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800', s.bad ? 'Jawaban survei perlu perhatian admin' : 'Survei dijawab');
+  if (s.sentAt) return pill('Survei terkirim', 'bg-gray-100 text-gray-700', 'Menunggu jawaban customer');
+  if (s.status === 'cancelled') return pill('Survei batal', 'bg-gray-100 text-gray-500', s.reason || '');
+  if (s.dueAt) return pill('Survei dijadwalkan', 'bg-gray-100 text-gray-700', 'Dikirim ' + fmtDT(s.dueAt));
+  return '';
+}
+
+const COND_TXT = { 1: 'Jauh lebih baik', 2: 'Lebih baik', 3: 'Sama saja', 4: 'Memburuk' };
+function surveyBlock(l) {
+  const s = l.survey;
+  if (!s) return '';
+  const rows = [];
+  if (s.visitAt) rows.push(`Kunjungan: ${esc(fmtDT(s.visitAt))}`);
+  if (s.sentAt) rows.push(`Terkirim: ${esc(fmtDT(s.sentAt))} (${s.via === 'template' ? 'template' : 'pesan biasa'})`);
+  else if (s.status === 'cancelled') rows.push(`Batal: ${esc(s.reason || '')}`);
+  else if (s.dueAt) rows.push(`Dijadwalkan: ${esc(fmtDT(s.dueAt))}`);
+  if (s.answeredAt) {
+    rows.push(`Kondisi: <b>${esc(s.condition ?? '-')}</b>${s.condition ? ' (' + esc(COND_TXT[s.condition] || '') + ')' : ''} · Kepuasan: <b>${esc(s.satisfaction ?? '-')}</b>/5`);
+    rows.push(`Jawaban: "${esc(s.raw || '')}" (${esc(fmtDT(s.answeredAt))})`);
+  }
+  const hist = (l.surveyHistory || []).slice(-5).reverse().map((h) => `<li>${esc(fmtDT(h.answeredAt))}: kondisi ${esc(h.condition ?? '-')}, puas ${esc(h.satisfaction ?? '-')}${h.bad ? ' <span class="text-red-700">(perlu perhatian)</span>' : ''}</li>`).join('');
+  return `<fieldset class="border border-gray-200 rounded-lg p-3 space-y-1 text-sm"><legend class="font-medium text-gray-700 text-sm mb-1 px-1">Survei setelah kunjungan</legend>
+    ${s.bad ? '<p class="bg-red-50 text-red-800 rounded-lg p-2">Jawaban survei buruk: hubungi customer.</p>' : ''}
+    ${rows.map((r) => `<div>${r}</div>`).join('')}
+    ${hist ? `<div class="text-xs text-gray-500 mt-1">Riwayat:</div><ul class="text-xs text-gray-600 list-disc pl-5">${hist}</ul>` : ''}</fieldset>`;
+}
+
+const rupiah = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+function revenueBlock(l) {
+  if (l.hotStage !== 'Won' && !l.revenue) return '';
+  const r = l.revenue || {};
+  const src = r.source === 'admin' ? 'dikoreksi admin' : r.source === 'ai' ? 'dibaca AI dari bukti transfer' : '';
+  const info = r.amount != null ? `${rupiah(r.amount)}${src ? ' · ' + src : ''}` : (r.status === 'reading' ? 'AI sedang membaca bukti transfer...' : (r.note || 'Belum ada nominal. Isi manual bila AI tidak menemukan bukti transfer.'));
+  return `<fieldset class="border border-gray-200 rounded-lg p-3 space-y-2"><legend class="font-medium text-gray-700 text-sm mb-1 px-1">Pendapatan lewat WhatsApp</legend>
+    <p class="text-xs text-gray-500">${esc(info)}</p>
+    <label class="block text-sm font-medium text-gray-700">Nominal (Rp)<input name="rev_amount" inputmode="numeric" maxlength="15" class="${INP} mt-1" value="${r.amount != null ? esc(r.amount) : ''}" placeholder="contoh 250000"></label>
+    <p class="text-xs text-gray-500">Tercatat ke KPI saat tahap Won. Koreksi di sini langsung mengubah KPI.</p></fieldset>`;
+}
+
 function nameCell(l) {
   const badges = [
     l.awaitingReply && pill('Perlu dibalas', 'bg-amber-100 text-amber-800'),
     l.followUpOverdue && pill('Tindak lanjut lewat', 'bg-red-100 text-red-700'),
     hotCand(l) && pill('Kandidat Hot', 'bg-orange-100 text-orange-800', l.hotCandidate.reason),
     l.blocked && pill('Terblokir', 'bg-gray-200 text-gray-700'),
+    l.assignee && pill('PJ: ' + l.assignee, 'bg-sky-100 text-sky-800', 'Penanggung jawab lead ini'),
+    l.complaint?.category && pill('Keluhan: ' + l.complaint.category, 'bg-violet-100 text-violet-800', [l.complaint.story, l.complaint.duration && 'Lama: ' + l.complaint.duration].filter(Boolean).join(' | ')),
+    l.complaintEmergency && pill('Tanda bahaya', 'bg-red-600 text-white', l.complaintEmergency.reason),
+    surveyPill(l),
     !l.phone && pill('Nomor belum terbaca', 'bg-gray-200 text-gray-700', 'Lead hanya punya LID/BSUID: nomor WhatsApp belum diketahui'),
   ].filter(Boolean).join(' ');
   return `<div class="font-medium text-gray-900">${esc(l.name || 'Tanpa nama')}</div><div class="text-xs text-gray-500">${l.phone ? phoneSpan(l.phone) : esc(l.lid ? 'LID ' + l.lid : '-')}</div>
@@ -367,7 +487,10 @@ function statusCell(l) {
   return `<span ${tip ? `title="${esc(tip)}"` : ''} class="px-2.5 py-1 rounded-full text-xs font-medium ${ST[l.status] || ''}">${esc(l.status)}</span>${extra}${l.statusManual ? '<div class="text-[10px] text-gray-400 mt-1">manual</div>' : ''}`;
 }
 
-const dataCell = (l) => `<span title="${esc(l.dataReason || '')}" class="px-2.5 py-1 rounded-full text-xs font-medium ${DT[l.dataType] || ''}">${esc(l.dataType)}</span>${l.dataTypeManual ? '<div class="text-[10px] text-gray-400 mt-1">manual</div>' : ''}`;
+const visitText = (l) => (Number(l.visitCount) >= 1 ? `${l.visitCount}x, terakhir ${fmtDT(l.lastVisitAt)}` : 'Belum ada kunjungan');
+const dataCell = (l) => (Number(l.visitCount) >= 1
+  ? `<span class="text-gray-700">${esc(l.visitCount)}x</span><div class="text-[11px] text-gray-400">Terakhir ${esc(fmtDT(l.lastVisitAt))}</div>`
+  : '<span class="text-gray-400">-</span>');
 const contactCell = (l) => `${esc(fmtDT(l.lastContactAt))}<div class="text-[11px] text-gray-400">Masuk ${esc(fmtDT(l.createdAt))}</div>`;
 const followCell = (l) => (l.followUpDate
   ? `<span class="${l.followUpOverdue ? 'text-red-700 font-medium' : ''}">${esc(fmtDay(l.followUpDate))}${l.followUpOverdue ? ' (terlewat)' : ''}</span>${l.followUpNote ? `<div class="text-[11px] text-gray-500">${esc(l.followUpNote)}</div>` : ''}`
@@ -376,7 +499,7 @@ const actionCell = (l) => `<div class="flex flex-wrap gap-2 items-center">
   ${l.phone ? `<a href="#/percakapan?phone=${encodeURIComponent(l.phone)}" aria-label="Buka percakapan dengan ${esc(label(l))}" class="text-xs font-medium text-brand-700 underline hover:text-brand-900">Buka percakapan</a>` : ''}
   <button type="button" data-act="edit" data-id="${esc(l.id)}" aria-label="Edit lead ${esc(label(l))}" class="text-xs font-medium px-2 py-1 rounded border border-gray-300 hover:bg-gray-50">Edit</button></div>`;
 
-const filtersActive = () => !!(f.q || f.status || f.platform || f.dataType || f.awaiting || f.overdue);
+const filtersActive = () => !!(f.q || f.status || f.platform || f.dataType || f.assignee || f.complaint || f.survey || f.awaiting || f.overdue);
 
 function renderList() {
   const area = $('#list-area');
@@ -391,7 +514,7 @@ function renderList() {
       <td class="p-4 text-gray-600 whitespace-nowrap">${contactCell(l)}</td><td class="p-4 text-gray-600">${followCell(l)}</td><td class="p-4">${actionCell(l)}</td></tr>`).join('');
   const cards = leads.map((l) => `<li class="p-4 space-y-2">
       <div class="flex justify-between gap-3"><div>${nameCell(l)}</div><div class="text-right shrink-0">${statusCell(l)}</div></div>
-      <div class="text-xs text-gray-600 flex flex-wrap gap-x-4 gap-y-1"><span>Sumber: ${esc(l.platform)}</span><span>Data: ${dataCell(l)}</span></div>
+      <div class="text-xs text-gray-600 flex flex-wrap gap-x-4 gap-y-1"><span>Sumber: ${esc(l.platform)}</span><span>Kunjungan: ${esc(visitText(l))}</span></div>
       <div class="text-xs text-gray-600">Kontak terakhir: ${contactCell(l)}</div>
       <div class="text-xs text-gray-600">Follow-up: ${followCell(l)}</div>${actionCell(l)}</li>`).join('');
   const from = total ? (page - 1) * pageSize + 1 : 0, to = Math.min(page * pageSize, total);
@@ -507,7 +630,7 @@ function bindAcsQueue() {
   };
 }
 
-function refreshAll() { lastKey = ''; lastStatsKey = ''; loadList(); loadStats(); loadAcsQueue(); }
+function refreshAll() { lastKey = ''; lastStatsKey = ''; loadList(); loadStats(); loadAcsQueue(); loadKpi(); }
 
 // ---------- modal edit ----------
 const sel = (name, opts, cur) => `<select name="${name}" class="${INP}">${opts.map((o) => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
@@ -546,11 +669,46 @@ function acesioPanel(l) {
     <ul class="text-sm text-emerald-900 space-y-1" aria-label="Daftar periksa data Acesio">${items}</ul>
     ${bookingBox}
     <p class="text-xs ${l.acesioStatus === 'failed' || l.acesioDecision === 'rejected' ? 'text-red-700' : 'text-emerald-800'} font-medium" role="status">${esc(status)}</p>
+    ${l.acesioStatus === 'sent' && Array.isArray(l.acesioSentFields) ? `<p class="text-xs text-emerald-800">Data terkirim (${esc(l.acesioSelection || 'semua')}): nama, nomor, referensi${l.acesioSentFields.length ? ', ' + esc(l.acesioSentFields.map((k) => DATA_LABEL[k] || k).join(', ')) : ''}${l.acesioSentNote ? ', catatan' : ''}.</p>` : ''}
     ${rd.eligible && l.acesioStatus !== 'sent' ? '<p class="text-xs text-emerald-800">Saat tahap diubah ke Won, data otomatis diajukan ke Acesio. Tombol di bawah untuk mencoba manual bila gagal.</p>' : ''}
     <div class="flex flex-wrap items-center gap-3">
       <button type="button" data-a="send-acesio" class="${BTN} bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" ${rd.ready ? '' : 'disabled'} ${hint ? 'aria-describedby="acesio-hint"' : ''}>Ajukan ke Acesio</button>
       ${hint ? `<span id="acesio-hint" class="text-xs text-emerald-800">${esc(hint)}</span>` : ''}
     </div></div>`;
+}
+
+// Label kolom formulir customer (kunci yang tidak dikenal ditampilkan apa adanya).
+const DATA_LABEL = {
+  name: 'Nama', gender: 'Jenis kelamin', birth_date: 'Tanggal lahir', occupation: 'Pekerjaan', domicile: 'Domisili',
+  referensi: 'Tahu kami dari mana', booking_services: 'Layanan', booking_day: 'Tanggal booking', booking_time: 'Jam booking',
+};
+
+/**
+ * Dialog pilih data yang diajukan ke Acesio. Identitas (nama, nomor, referensi) selalu terkirim.
+ * Resolve { fields, includeNote } atau null bila dibatalkan.
+ */
+function pickAcesioFields(l) {
+  const rows = Object.entries(l.data || {}).filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '');
+  const hasNote = !!(l.followUpNote || l.firstMessage);
+  const box = (name, value, text, sub) => `<label class="flex items-start gap-2 text-sm py-1"><input type="checkbox" name="${name}" value="${esc(value)}" checked class="mt-0.5">
+    <span><span class="font-medium text-gray-800">${esc(text)}</span>${sub ? `<span class="block text-xs text-gray-500 break-all">${esc(sub)}</span>` : ''}</span></label>`;
+  return new Promise((resolve) => {
+    let done = false;
+    const d = modal('Pilih data yang diajukan ke Acesio', `
+      <p class="text-sm text-gray-600">Nama (<b>${esc(l.name || '-')}</b>), nomor WhatsApp, dan referensi <b>selalu</b> dikirim karena wajib bagi Acesio. Hapus centang data yang tidak ingin dikirim.</p>
+      <fieldset class="border border-gray-200 rounded-lg p-3"><legend class="text-xs font-medium text-gray-600 px-1">Data customer</legend>
+        ${rows.length ? rows.map(([k, v]) => box('f', k, DATA_LABEL[k] || k, String(v).slice(0, 120))).join('') : '<p class="text-sm text-gray-500">Tidak ada data tambahan yang terisi.</p>'}
+      </fieldset>
+      ${hasNote ? box('note', '1', 'Catatan follow-up dan pesan awal', 'Isi percakapan awal customer ikut terkirim') : ''}`,
+    async (form) => {
+      const fields = [...form.querySelectorAll('input[name="f"]:checked')].map((x) => x.value);
+      const includeNote = hasNote ? !!form.querySelector('input[name="note"]')?.checked : false;
+      done = true;
+      resolve({ fields, includeNote });
+    }, 'Ajukan ke Acesio');
+    const prev = d.onClose;
+    d.onClose = () => { if (typeof prev === 'function') prev(); if (!done) resolve(null); };
+  });
 }
 
 async function openEdit(id, trigger) {
@@ -561,8 +719,7 @@ async function openEdit(id, trigger) {
   const dataRows = Object.entries(l.data || {});
   const openCycles = (l.transactionCycles || []).filter((c) => !c.doneAt).length;
   const platforms = [...new Set([...meta.platforms, l.platform].filter(Boolean))];
-  const statuses = meta.statuses.length ? meta.statuses : ['Cold Leads', 'Warm Leads', 'Hot Leads'];
-  const dataTypes = meta.dataTypes.length ? meta.dataTypes : ['New', 'Existing'];
+  const statuses = meta.statuses.length ? meta.statuses : ['Cold Leads', 'Warm Leads', 'Hot Leads', 'Patient', 'Inactive'];
   const hotStages = meta.hotStages && meta.hotStages.length ? meta.hotStages : ['Follow Up', 'Negosiasi / Kirim Rekening', 'Won', 'Lost'];
   const act = (a, text, cls = BTN_LIGHT) => `<button type="button" data-a="${a}" class="${cls}">${text}</button>`;
   const h3 = 'font-medium text-gray-700 text-sm mb-1';
@@ -577,12 +734,23 @@ async function openEdit(id, trigger) {
     ${field('Referensi', `<input name="referensi" maxlength="50" class="${INP}" value="${esc(l.referensi || '')}">`, 'Dari mana customer mengetahui kami (maks 50 karakter). Diisi dari jawaban customer atau diedit di sini.')}
     ${field('Sumber', sel('platform', platforms, l.platform))}
     ${field('Keyword Matched', `<input name="keyword" maxlength="200" class="${INP}" value="${esc(l.keyword)}">`)}
-    ${field('Status Lead', sel('status', statuses, l.status), 'Otomatis: Cold saat pesan masuk pertama kali, Warm saat percakapan lebih dari 10 pesan, Hot saat ada transaksi/booking/transfer. Jika diubah manual, status ini dikunci.')}
+    ${field('Status Lead', sel('status', statuses, l.status), 'Otomatis: Cold saat pesan pertama; Warm saat menanyakan harga/layanan; Hot saat ada transaksi/booking/transfer; Patient saat kunjungan tercatat di Acesio; Inactive bila tidak berkunjung melewati batas hari. Jika diubah manual, dikunci.')}
     ${l.status === 'Hot Leads' ? field('Tahap Follow-Up Hot Lead', sel('hotStage', hotStages, l.hotStage || 'Follow Up'), 'Tingkatan verifikasi follow-up. Jika mencapai tahap Won, data dapat dikirim ke Acesio Dashboard.') : ''}
     ${l.status === 'Hot Leads' || l.acesioStatus === 'sent' ? acesioPanel(l) : ''}
-    ${field('Data Leads', sel('dataType', dataTypes, l.dataType), 'Otomatis: New pada pesan masuk pertama kali; Existing bila customer yang pernah booking/transfer melakukannya untuk kedua kalinya (permanen). Jika diubah manual, dikunci.')}
-    ${l.statusManual || l.dataTypeManual ? '<label class="flex items-center gap-2 text-sm"><input type="checkbox" name="resetAuto" value="1"> Kembalikan Status Lead &amp; Data Leads ke otomatis</label>' : ''}
+    ${admin ? field('Penanggung jawab', `<select name="assignee" class="${INP}"><option value="">Belum ditugaskan</option>${[...new Set([...(meta.assignees || []), l.assignee].filter(Boolean))].map((n) => `<option ${n === l.assignee ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`, 'Petugas yang menindaklanjuti lead ini. Lead muncul di filter "Tugas saya" milik petugas tersebut.')
+    : (l.assignee ? field('Penanggung jawab', `<span class="${INP} bg-gray-100 block">${esc(l.assignee)}</span>`) : '')}
+    ${field('Kunjungan (Acesio)', `<span class="${INP} bg-gray-100 block">${esc(visitText(l))}</span>`, 'Dari data Acesio: Patient = pernah berkunjung dan kunjungan terakhir masih dalam batas hari Inactive (Pengaturan); lewat batas = Inactive.')}
+    ${l.statusManual || l.dataTypeManual ? '<label class="flex items-center gap-2 text-sm"><input type="checkbox" name="resetAuto" value="1"> Kembalikan Status Lead ke otomatis</label>' : ''}
 
+    <fieldset class="border border-gray-200 rounded-lg p-3 space-y-2"><legend class="${h3} px-1">Keluhan</legend>
+      <p class="text-xs text-gray-500">Diisi otomatis oleh AI dari percakapan; bisa dikoreksi. Ikut terkirim ke catatan Acesio.</p>
+      ${l.complaintEmergency ? `<p class="text-sm bg-red-50 text-red-800 rounded-lg p-2"><b>Tanda bahaya:</b> ${esc(l.complaintEmergency.reason)} (${esc(fmtDT(l.complaintEmergency.at))})</p>` : ''}
+      ${field('Kategori', `<input name="c_category" maxlength="60" class="${INP}" value="${esc(l.complaint?.category || '')}">`)}
+      ${field('Cerita keluhan', `<textarea name="c_story" maxlength="300" rows="2" class="${INP}">${esc(l.complaint?.story || '')}</textarea>`)}
+      ${field('Sudah berapa lama', `<input name="c_duration" maxlength="60" class="${INP}" value="${esc(l.complaint?.duration || '')}">`)}
+    </fieldset>
+    ${surveyBlock(l)}
+    ${revenueBlock(l)}
     <fieldset class="border border-gray-200 rounded-lg p-3 space-y-2"><legend class="${h3} px-1">Follow-up</legend>
       <div class="flex gap-2"><input type="date" id="fu-date" class="${INP}" aria-label="Tanggal follow-up" value="${esc(l.followUpDate || '')}">${act('fu-clear', 'Kosongkan')}</div>
       <input id="fu-note" maxlength="300" class="${INP}" aria-label="Catatan follow-up" placeholder="Catatan follow-up (maks 300 karakter)" value="${esc(l.followUpNote || '')}">
@@ -609,10 +777,19 @@ async function openEdit(id, trigger) {
     </div></div>`,
   async (form) => {
     const fd = Object.fromEntries(new FormData(form));
-    const body = { name: fd.name, keyword: fd.keyword, platform: fd.platform, status: fd.status, dataType: fd.dataType };
+    const body = { name: fd.name, keyword: fd.keyword, platform: fd.platform, status: fd.status };
     if (fd.hotStage) body.hotStage = fd.hotStage;
     if (String(fd.referensi ?? '').trim() !== String(l.referensi || '')) body.referensi = String(fd.referensi ?? '').trim().slice(0, 50);
     if (fd.resetAuto) body.resetAuto = true;
+    const cNew = { category: String(fd.c_category || '').trim(), story: String(fd.c_story || '').trim(), duration: String(fd.c_duration || '').trim() };
+    const cOld = l.complaint || {};
+    if (['category', 'story', 'duration'].some((k) => cNew[k] !== String(cOld[k] || ''))) body.complaint = cNew.category || cNew.story || cNew.duration ? cNew : null;
+    if ('rev_amount' in fd) {
+      const raw = String(fd.rev_amount || '').replace(/[^0-9]/g, '');
+      const cur = l.revenue?.amount != null ? String(l.revenue.amount) : '';
+      if (raw !== cur) body.revenueAmount = raw === '' ? null : Number(raw);
+    }
+    if (admin && 'assignee' in fd && String(fd.assignee || '') !== String(l.assignee || '')) body.assignee = fd.assignee || null;
     if ('booking_day' in fd) {
       const old = l.data || {}, bk = {};
       if (String(fd.booking_day || '') !== String(old.booking_day || '')) bk.day = fd.booking_day || '';
@@ -677,9 +854,11 @@ async function openEdit(id, trigger) {
         const dirty = fm.elements.namedItem('name').value.trim() !== String(l.name || '').trim()
           || fm.elements.namedItem('referensi').value.trim() !== String(l.referensi || '').trim();
         if (dirty) { toast('Simpan perubahan Nama/Referensi dulu sebelum mengajukan ke Acesio', true); return; }
+        const sel = await pickAcesioFields(l);
+        if (!sel) return; // dibatalkan
         b.disabled = true;
         try {
-          const res = await send(`${base}/send-to-acesio`, {});
+          const res = await send(`${base}/send-to-acesio`, sel);
           toast(res.lead?.acesioReplayed || res.replayed ? 'Sudah ada di Acesio (tidak diperbarui)' : (res.message || 'Data customer berhasil diajukan ke Acesio'));
           closeModal();
           refreshAll();

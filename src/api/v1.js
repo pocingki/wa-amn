@@ -9,6 +9,7 @@ import * as connect from '../connect.js';
 import { normPhone } from '../bot-validate.js';
 import { emit } from '../events.js';
 import * as retention from '../retention.js';
+import * as visits from '../patient-visits.js';
 
 const CONTACT = /^\/api\/v1\/contacts\/([^/]+)$/;
 const MAX_NOTES = 200;
@@ -88,6 +89,14 @@ function putContact(ctx, phoneRaw, b) {
   if (name && !lead.name) patch.name = name;
   if (data) patch.apps = { ...(lead.apps || {}), [ctx.app.app]: { ...((lead.apps || {})[ctx.app.app] || {}), ...data, updatedAt: new Date().toISOString() } };
   if (Object.keys(patch).length) lead = store.update(lead.id, patch);
+  // Data kunjungan (Acesio: visits + lastVisitAt) -> status Patient/Inactive; kunjungan baru memicu kait (survei).
+  if (data && Number(data.visits) >= 1 && data.lastVisitAt) {
+    const r = visits.applyVisits(lead.id, { visits: data.visits, lastVisitAt: data.lastVisitAt, source: ctx.app.app });
+    if (r) {
+      lead = r.lead;
+      if (r.newVisit) visits.notifyNewVisit(lead, { app: ctx.app.app, services: data.lastServices || '' });
+    }
+  }
   if (note) addNote(lead, ctx.app, note);
   ctx.audit('v1.contact.put', { phone, app: ctx.app.app, baru: created });
   return okRes({ contact: publicContact(store.findByPhone(phone) || lead, ctx.app.app), created }, created ? 201 : 200);

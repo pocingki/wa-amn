@@ -76,3 +76,29 @@ test('api.messageStatus: POST /messages action:status; 1011 -> null', async () =
   const nf = createWatzapApi({ apiKey: 'KUNCIPALSU123456', fetchImpl: mk({ status: '1011', message: 'Not found' }) });
   assert.deepEqual(await nf.messageStatus('wamid.Q'), { status: null });
 });
+
+test('persist: antrean disimpan lalu dilanjutkan oleh poller baru (simulasi restart)', async () => {
+  let saved = [];
+  const persist = { load: () => saved, save: (rows) => { saved = rows; } };
+  let t = 1_000_000;
+  const mk = (onStatus) => createStatusPoller({ checkStatus: async () => ({ status: 'delivered' }), onStatus, now: () => t, persist, tickMs: 0, scheduleMs: [1000, 5000] });
+  const a = mk(() => {});
+  a.track('wamid.A'); a.track('wamid.B');
+  a.stop(); // menyimpan
+  assert.equal(saved.length, 2);
+  const got = [];
+  const b = mk((u) => got.push(u)); // "server restart"
+  assert.equal(b.size(), 2);
+  t += 1500;
+  await b.tick();
+  assert.deepEqual(got.map((u) => u.waId).sort(), ['watzap:wamid.A', 'watzap:wamid.B']);
+  assert.equal(saved.length, 0, 'status final -> antrean tersimpan kosong');
+});
+
+test('persist: data rusak/usang diabaikan tanpa melempar', () => {
+  const persist = { load: () => [{ id: '' }, { id: 'x', sentAt: 'abc' }, { id: 'y', sentAt: 1, attempt: 9 }, { id: 'z', sentAt: 5, attempt: 0 }], save() {} };
+  const p = createStatusPoller({ checkStatus: async () => ({}), onStatus() {}, persist, tickMs: 0 });
+  assert.equal(p.size(), 1);
+  const bad = createStatusPoller({ checkStatus: async () => ({}), onStatus() {}, persist: { load() { throw new Error('rusak'); } }, tickMs: 0 });
+  assert.equal(bad.size(), 0);
+});

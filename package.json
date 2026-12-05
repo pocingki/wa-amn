@@ -2,7 +2,7 @@
   "name": "amnan-live",
   "version": "0.2.0",
   "private": true,
-  "description": "Amnan SaaS - dashboard CRM + bot balas otomatis WhatsApp (Baileys) dengan satu instance per client",
+  "description": "Amnan SaaS - dashboard CRM + bot balas otomatis WhatsApp (API resmi via Watzap/Convia) dengan satu instance per client",
   "type": "module",
   "main": "server.js",
   "scripts": {
@@ -14,7 +14,8 @@
     "restore": "node scripts/restore.js",
     "users": "node scripts/users.js",
     "smoke": "node scripts/smoke.js",
-    "audit": "npm audit --omit=dev"
+    "audit": "npm audit --omit=dev",
+    "acesio:check": "node scripts/acesio-check.js"
   },
   "dependencies": {
     "better-sqlite3": "^12.0.0"

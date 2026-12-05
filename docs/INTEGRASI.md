@@ -1,5 +1,7 @@
 # Amnan Connect: kontrak integrasi v1
 
+> **Status Patient/Inactive (Acesio):** `PUT /api/v1/contacts/{phone}` dengan `data.visits` (>= 1) dan `data.lastVisitAt` (ISO) menjadikan lead **Patient**; kunjungan baru (lastVisitAt lebih baru) juga memicu kait survei setelah kunjungan. Tanpa push, WA-AMN menarik riwayat dari `GET /api/bot/customers?phone=` + `/api/bot/customers/:id/history` saat customer chat (maks sekali per 24 jam per lead; kunjungan dihitung per hari). Patient tanpa kunjungan > `inactiveDays` (bawaan 90) menjadi **Inactive** (dicek tiap jam).
+
 Amnan Live adalah **inti** (WhatsApp, percakapan, CRM). Produk lain (Booking Live, dan SaaS berikutnya) adalah **aplikasi terpisah** yang berbicara dengan Amnan hanya lewat kontrak ini. Tidak ada aplikasi yang membaca database aplikasi lain.
 
 ```
@@ -17,7 +19,7 @@ Aturan yang berlaku untuk semua aplikasi:
 
 1. **Satu instance Amnan per client** (lihat `MULTI-CLIENT.md`). Aplikasi pendamping dipasangkan 1:1 dengan instance itu. Kunci dan rahasia tidak pernah dipakai lintas client.
 2. **Aplikasi hanya memegang data miliknya.** Data aplikasi di Amnan disimpan di `lead.apps.<app>` dan catatan/timeline, tidak menimpa data bot (`lead.data`).
-3. **Pesan WhatsApp dari aplikasi hanya untuk pesan transaksional** (konfirmasi, pengingat, perubahan jadwal), bukan promosi. WhatsApp lewat Baileys tidak resmi dan nomor bisa dibatasi; pembatasan harian di bawah melindungi nomor client.
+3. **Pesan WhatsApp dari aplikasi hanya untuk pesan transaksional** (konfirmasi, pengingat, perubahan jadwal), bukan promosi. WhatsApp lewat API resmi (Watzap/Convia) tetap tunduk pada kebijakan Meta: pesan bebas hanya dalam 24 jam sejak pesan terakhir customer, dan nomor yang sering dilaporkan spam bisa dibatasi. Pembatasan harian di bawah melindungi nomor client.
 4. **Gagal tidak boleh menggagalkan transaksi utama.** Aplikasi memakai outbox dan mencoba ulang; Amnan yang mati tidak boleh membuat booking gagal.
 
 ## 1. Autentikasi aplikasi (API key)
@@ -169,3 +171,25 @@ UI dashboard untuk halaman ini belum dibuat; sementara gunakan `scripts/integrat
 - Idempotensi 24 jam disimpan di tabel SQLite `idempotency_keys` (atomik, aman lintas proses pada DB yang sama).
 - Bila nanti memakai WhatsApp Cloud API (`MIGRASI-CLOUD-API.md`), pesan di luar jendela 24 jam butuh template; `POST /api/v1/messages` akan mengembalikan `WA_UNAVAILABLE`/galat terpisah dan aplikasi perlu mendukung template.
 - Rotasi: buat kunci baru, ganti di aplikasi, cabut kunci lama. Tidak ada dua kunci aktif yang saling bergantung.
+## Uji integrasi Acesio nyata
+
+Tes otomatis di repo memakai Acesio **palsu** (server lokal); itu bukan bukti integrasi nyata. Lakukan prosedur ini sekali saat serah terima dan setiap kali alamat/kunci Acesio berganti. Jangan menempel kunci di chat, tiket, atau tangkapan layar.
+
+**Persiapan (pemegang akun Acesio):**
+1. Buat kunci bot di Acesio untuk instance ini. Catat di password manager, bukan di dokumen.
+2. Isi di dashboard WA-AMN: **Pengaturan → Integrasi → Acesio** (alamat `https://...` dan kunci). Alamat internet wajib `https://`; `http://` hanya diterima untuk alamat lokal/jaringan internal.
+
+**Langkah 1, uji baca (aman, tidak mengubah data):**
+```
+npm run acesio:check
+```
+Hasil yang diharapkan: semua baris `LULUS`, yaitu kunci diterima, kunci salah ditolak 401/403, slot, formulir customer, dan status pengajuan bisa dibaca. Kunci tidak pernah dicetak. Exit code: 0 = lulus, 1 = ada yang gagal, 2 = kunci belum diisi.
+
+**Langkah 2, uji pengajuan (membuat 1 data di Acesio, sepakati dulu dengan tim Acesio):**
+1. Buat lead uji di CRM dengan nama jelas, misalnya `UJI WA-AMN - HAPUS`, nomor uji milik tim (bukan nomor customer).
+2. Lengkapi data, set Hot Leads → tahap **Won**. Atau klik **Ajukan ke Acesio** dan pilih kolom yang dikirim.
+3. Pastikan: panel Acesio menampilkan "terkirim" dan kolom yang dikirim; data muncul di Acesio dengan kolom yang sama; mengirim ulang tidak membuat duplikat (Acesio menjawab `replayed`).
+4. Setujui/tolak data itu di Acesio, tunggu sampai 1 menit, lalu pastikan status keputusan muncul di CRM.
+5. Minta tim Acesio menghapus data uji. Hapus lead uji di CRM.
+
+Catat hasil (tanggal, siapa, LULUS/GAGAL per langkah) di laporan serah terima. Bila gagal: cek `npm run acesio:check`, log server baris `[acesio]` (berisi correlation ID `cid` yang bisa dicocokkan dengan log Acesio).

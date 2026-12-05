@@ -184,7 +184,7 @@ for (const [name, make] of [['A (X-Webhook-Signature)', formatA], ['B (X-Convia-
 
     const lead = await leadOf(phone);
     assert.ok(lead, 'lead harus ada di CRM');
-    assert.equal(lead.status, 'Cold Leads');
+    assert.equal(lead.status, 'Warm Leads'); // pesan menanyakan harga -> Warm (aturan klien)
     assert.equal(lead.platform, 'Instagram'); // dari kata "Instagram" di teks, lewat pipeline yang sama
 
     const sends = fake.sends(phone);
@@ -362,7 +362,8 @@ test('[MOCK] BSUID tanpa nomor -> diproses, lead phone kosong, kirim ke Acesio d
   const s = await c.post(`/api/leads/${lead.id}/send-to-acesio`, {});
   assert.equal(s.status, 400, s.text);
   assert.match(s.json.error, /nomor telepon/i);
-  assert.equal(acesio.hits.length, 0, 'Acesio tidak boleh dihubungi untuk lead tanpa nomor');
+  // penarikan riwayat kunjungan (GET /api/bot/customers) dari lead lain di berkas ini tidak dihitung
+  assert.equal(acesio.hits.filter((u) => !u.startsWith('/api/bot/customers')).length, 0, 'Acesio tidak boleh dihubungi untuk lead tanpa nomor');
 });
 
 test('[MOCK] BSUID format B juga diproses (phone kosong)', async () => {

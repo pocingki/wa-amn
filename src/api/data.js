@@ -31,6 +31,9 @@ export async function handle(req, res, url, ctx) {
       counts: { leads: store.all().length, conversations: C.list().length },
       backups,
       lastBackupAt: backups[0]?.mtime || null,
+      // Salinan kedua di luar DATA_DIR (BACKUP_COPY_DIR). Path tidak ditampilkan ke browser.
+      backupCopy: (({ configured, ok, at, error, configError }) => ({ configured, ok, at, error, configError }))(D.copyStatus()),
+      encrypted: !!String(process.env.DATA_KEY || '').trim(),
       retention: { days: retention.retentionDays(), last: retention.getLastResult() },
       media: mediaStats(),
     });

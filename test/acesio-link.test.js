@@ -99,3 +99,15 @@ test('hapus kunci: kembali ke belum dikonfigurasi', async () => {
   assert.equal(send.status, 503);
   assert.match(send.json.error, /Pengaturan/);
 });
+
+test('cleanUrl: http polos hanya untuk host lokal; host internet wajib https', async () => {
+  const { cleanUrl } = await import('../src/acesio-link.js');
+  assert.equal(cleanUrl('http://127.0.0.1:3000/'), 'http://127.0.0.1:3000');
+  assert.equal(cleanUrl('http://localhost:3000'), 'http://localhost:3000');
+  assert.equal(cleanUrl('http://192.168.1.10:3000'), 'http://192.168.1.10:3000');
+  assert.equal(cleanUrl('http://acesio:3000'), 'http://acesio:3000'); // layanan Docker
+  assert.equal(cleanUrl('https://acesio.contoh.id/'), 'https://acesio.contoh.id');
+  assert.throws(() => cleanUrl('http://acesio.contoh.id'), (e) => e.code === 'VALIDATION' && /https/.test(e.message));
+  assert.throws(() => cleanUrl('http://8.8.8.8'), (e) => e.code === 'VALIDATION');
+  assert.throws(() => cleanUrl('ftp://acesio.contoh.id'), (e) => e.code === 'VALIDATION');
+});

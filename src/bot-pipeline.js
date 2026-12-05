@@ -8,6 +8,8 @@ import { emit } from './events.js';
 import { plan, setMode, applyReplyEffect, fill } from './bot-plan.js';
 import fs from 'node:fs';
 import * as brandMod from './brand.js';
+import { mergeComplaint, profileText } from './complaint.js';
+import { awaitingAnswer, parseAnswer, recordAnswer, surveyCfg } from './survey.js';
 import { agentCfg, shouldStart, begin as beginForm, step as formStep, checkSlots } from './crm-agent.js';
 
 const BACKOFF = [1000, 3000, 9000]; // jeda antar percobaan kirim
@@ -94,6 +96,11 @@ export function makeRealDeps(send) {
     },
     acesioForm: async (phone) => (await import('./acesio-form.js')).fetchForm(phone),
     acesioServices: async () => (await import('./acesio-booking.js')).fetchServices(),
+    // Status Patient/Inactive: tarik riwayat kunjungan dari Acesio (maks sekali per 24 jam per lead; gagal = diam).
+    checkVisits: async (leadId) => {
+      const [{ checkFromAcesio }, { fetchVisitHistory }] = await Promise.all([import('./patient-visits.js'), import('./acesio-booking.js')]);
+      return checkFromAcesio(leadId, { fetchHistory: (phone) => fetchVisitHistory(phone) });
+    },
     acesioSlots: async (day) => (await import('./acesio-booking.js')).fetchSlots(day),
   };
 }
@@ -189,8 +196,9 @@ async function refundSafe(d, aiKey, { afterCommit = false } = {}) {
 }
 
 // Teks AI disimpan di pesan pelanggan agar percobaan ulang memakai teks yang sama (tanpa panggilan/kuota baru).
-function keepAiText(d, conv, message, text) {
+function keepAiText(d, conv, message, text, meta = null) {
   message.aiText = text;
+  if (meta) message.aiMeta = meta;
   try {
     durable(d, conv);
   } catch {
@@ -202,11 +210,37 @@ function keepAiText(d, conv, message, text) {
  * Menyelesaikan balasan needsAi. Mengembalikan { send, attention }:
  * send = { kind, text, aiKey, stamp } atau null bila tidak ada yang dikirim; attention = alasan atau null.
  */
+// Profil singkat untuk AI: keluhan sudah tercatat atau belum, status CRM. Tanpa nama/nomor.
+function aiProfile(d, msg, conv) {
+  try {
+    const l = findLead(d, msg.phone, msg.lid);
+    return profileText({ complaint: l?.complaint, status: l?.status, inForm: !!conv.form && conv.form.stage !== 'done' });
+  } catch { return ''; }
+}
+
+// Hasil tanda AI setelah balasan terkirim: simpan keluhan ke lead; tanda bahaya -> admin mengambil alih.
+function applyAiMeta(d, conv, msg, meta, now) {
+  if (!meta) return null;
+  const l = findLead(d, msg.phone, msg.lid);
+  if (l && meta.complaint) {
+    const c = mergeComplaint(l.complaint, meta.complaint, now, 'ai');
+    if (c) d.leads.update(l.id, { complaint: c });
+  }
+  if (meta.emergency) {
+    if (l) d.leads.update(l.id, { complaintEmergency: { reason: meta.emergency, at: now } });
+    applyReplyEffect(conv, 'handover', undefined, now);
+    const reason = `Tanda bahaya keluhan: ${meta.emergency}. Segera hubungi customer`;
+    setAttention(d, conv, reason, now);
+    return { reason };
+  }
+  return null;
+}
+
 async function resolveAi(d, S, conv, msg, message, key, now) {
   const A = S.ai || {};
   const aiKey = String(msg.waId || message.id);
   if (typeof message.aiText === 'string' && message.aiText) {
-    return { send: { kind: 'ai', text: message.aiText, aiKey }, attention: null }; // pakai ulang, tanpa panggilan AI
+    return { send: { kind: 'ai', text: message.aiText, aiKey, meta: message.aiMeta || null }, attention: null }; // pakai ulang, tanpa panggilan AI
   }
   let res;
   if (typeof d.ai?.reply !== 'function') res = AI_DISABLED;
@@ -215,6 +249,7 @@ async function resolveAi(d, S, conv, msg, message, key, now) {
       // Hanya isi pesan; nomor, nama, dan JID tidak ikut dikirim.
       res = await d.ai.reply({
         conv, msg: { id: message.id, kind: msg.kind, text: msg.text, caption: msg.caption, ts: msg.ts }, key: aiKey, customerKey: customerKeyOf(key),
+        profile: aiProfile(d, msg, conv),
       });
     } catch {
       res = { ok: false, reason: 'error' };
@@ -223,8 +258,9 @@ async function resolveAi(d, S, conv, msg, message, key, now) {
   if (res?.ok) {
     const text = typeof res.text === 'string' ? res.text.trim() : '';
     if (text) {
-      keepAiText(d, conv, message, text);
-      return { send: { kind: 'ai', text, aiKey }, attention: null };
+      const meta = res.meta && (res.meta.complaint || res.meta.emergency) ? res.meta : null;
+      keepAiText(d, conv, message, text, meta);
+      return { send: { kind: 'ai', text, aiKey, meta }, attention: null };
     }
     await refundSafe(d, aiKey); // jawaban kosong diperlakukan sebagai galat
     res = { ok: false, reason: 'error' };
@@ -298,12 +334,28 @@ export async function processIncoming(msg, d) {
       ts: msg.ts, customerCount, kind: msg.kind, source: msg.source,
     });
     message.ingested = true;
+    const lid0 = res?.lead?.id;
+    if (lid0 && typeof d.checkVisits === 'function') d.checkVisits(lid0).catch(() => {}); // tidak menunda balasan
   }
 
   // Percobaan ulang: bila bot sudah membalas pesan ini, jangan membalas lagi (cegah respons ganda).
   const alreadyReplied = !!prior && conv.messages.slice(conv.messages.indexOf(prior) + 1).some((x) => x.by === 'bot');
   let p = { replies: [], attention: null };
-  if (!alreadyReplied) {
+  // Jawaban survei setelah kunjungan ("2 5"): dicatat, dibalas terima kasih, tanpa AI/formulir. Jawaban buruk -> perlu perhatian.
+  let surveyHandled = false;
+  const sLead = res?.lead || null;
+  if (!alreadyReplied && sLead && msg.kind === 'text' && awaitingAnswer(sLead, now)) {
+    const ans = parseAnswer(msg.text);
+    if (ans) {
+      const { patch, bad } = recordAnswer(sLead, ans, msg.text, S, now);
+      d.leads.update(sLead.id, patch);
+      const SC = surveyCfg(S);
+      const reply = fill(bad ? SC.badMessage : SC.thanksMessage, { ...conv, name: blankName(sLead.name) ? conv.name : sLead.name }, S);
+      p = { replies: reply ? [{ text: reply, kind: 'survey_thanks', commit: () => {} }] : [], attention: bad ? { reason: `Survei buruk: kondisi ${ans.condition}, kepuasan ${ans.satisfaction}. Hubungi customer` } : null };
+      surveyHandled = true;
+    }
+  }
+  if (!alreadyReplied && !surveyHandled) {
     const crmLead = findLead(d, msg.phone, msg.lid) || res?.lead || null;
     const ctx = {
       isNewNumber: !!message.isNewNumber,
@@ -313,7 +365,7 @@ export async function processIncoming(msg, d) {
   }
   // Agen CRM: lead Hot -> formulir data; jawaban formulir ditangani agen (bukan balasan biasa).
   let agentX = null;
-  if (!alreadyReplied && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot' && !msg.fromPhone) {
+  if (!alreadyReplied && !surveyHandled && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot' && !msg.fromPhone) {
     try {
       const lead0 = findLead(d, msg.phone, msg.lid) || res?.lead || null;
       if (shouldStart(conv, lead0, S)) await beginForm(d, conv, lead0, now);
@@ -374,6 +426,7 @@ export async function processIncoming(msg, d) {
       Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: r.kind, fieldId: r.fieldId });
       waIdToKey.set(waId, key);
       r.commit(conv);
+      if (ai?.meta) { const em = applyAiMeta(d, conv, msg, ai.meta, now); if (em) attention = em; }
       const l = findLead(d, msg.phone, msg.lid);
       if (l) d.leads.update(l.id, { lastReplyAt: d.now() });
       replies.push(m);

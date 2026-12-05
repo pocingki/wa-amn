@@ -48,6 +48,6 @@ Klinik fisioterapi memproses informasi tentang keluhan dan kondisi tubuh. Menuru
 
 ## Batasan yang jujur
 
-- Sistem ini memakai Baileys (WhatsApp Web tidak resmi). Pesan WhatsApp tetap terenkripsi ujung-ke-ujung sampai ke perangkat tertaut, tetapi begitu masuk ke server ini tersimpan sesuai konfigurasi di atas.
+- Sistem ini memakai WhatsApp Business API resmi lewat penyedia (Watzap bawaan, atau Convia). Pesan diteruskan Meta -> penyedia -> server ini (webhook HTTPS), sehingga penyedia ikut memproses isi pesan sesuai perjanjian mereka. Begitu masuk ke server ini, pesan tersimpan sesuai konfigurasi di atas.
 - Penghapusan dari dashboard tidak menghapus pesan dari WhatsApp pelanggan.
 - Enkripsi `DATA_KEY` melindungi berkas data aplikasi bila disk dicuri; tidak melindungi dari orang yang sudah login ke dashboard atau yang bisa membaca memori/lingkungan proses. Cakupan persisnya mengikuti implementasi lapisan data; cek `README.md` dan catatan rilis.

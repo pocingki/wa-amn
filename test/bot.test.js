@@ -112,7 +112,7 @@ test('tester: durasi habis lewat jam simulasi -> tanpa pembuka ulang (kecuali sa
 test('tester: lead virtual dari platform; jawaban referensi tersimpan di data percakapan', async () => {
   cur = S;
   const t = tester();
-  const a = await t.testerSend(A, 'Halo dari TikTok, tanya harga');
+  const a = await t.testerSend(A, 'Halo dari TikTok');
   assert.equal(a.lead.platform, 'TikTok'); assert.equal(a.lead.status, 'Cold Leads');
   const b = await t.testerSend(A, 'Teman');
   assert.equal(b.data.referensi, 'Teman');
