@@ -1,6 +1,6 @@
 # Amnan Connect: kontrak integrasi v1
 
-> **Status Patient/Inactive (Acesio):** `PUT /api/v1/contacts/{phone}` dengan `data.visits` (>= 1) dan `data.lastVisitAt` (ISO) menjadikan lead **Patient**; kunjungan baru (lastVisitAt lebih baru) juga memicu kait survei setelah kunjungan. Tanpa push, WA-AMN menarik riwayat dari `GET /api/bot/customers?phone=` + `/api/bot/customers/:id/history` saat customer chat (maks sekali per 24 jam per lead; kunjungan dihitung per hari). Patient tanpa kunjungan > `inactiveDays` (bawaan 90) menjadi **Inactive** (dicek tiap jam).
+> **Status Patient/Inactive (Acesio):** `PUT /api/v1/contacts/{phone}` dengan `data.visits` (>= 1) dan `data.lastVisitAt` (ISO) menjadikan lead **Patient**; kunjungan baru (lastVisitAt lebih baru) juga memicu kait `onNewVisit` (saat ini tanpa pendengar bawaan; survei sudah dihapus). Tanpa push, WA-AMN menarik riwayat dari `GET /api/bot/customers?phone=` + `/api/bot/customers/:id/history` saat customer chat (maks sekali per 24 jam per lead; kunjungan dihitung per hari). Patient tanpa kunjungan > `inactiveDays` (bawaan 90) menjadi **Inactive** (dicek tiap jam).
 
 Amnan Live adalah **inti** (WhatsApp, percakapan, CRM). Produk lain (Booking Live, dan SaaS berikutnya) adalah **aplikasi terpisah** yang berbicara dengan Amnan hanya lewat kontrak ini. Tidak ada aplikasi yang membaca database aplikasi lain.
 

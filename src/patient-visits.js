@@ -102,7 +102,7 @@ export async function checkFromAcesio(leadId, { fetchHistory, now = Date.now(), 
   return applyVisits(leadId, { visits: h.visits, lastVisitAt: h.lastVisitAt, source: 'acesio-riwayat' }, now);
 }
 
-// ---------- kait kunjungan baru (dipakai survei setelah kunjungan) ----------
+// ---------- kait kunjungan baru (onNewVisit; saat ini tanpa pendengar bawaan) ----------
 const listeners = new Set();
 export function onNewVisit(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function notifyNewVisit(lead, info = {}) {

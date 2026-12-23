@@ -21,7 +21,7 @@ const SORT_OPTS = [
   ['platform', 'asc', 'Sumber (A-Z)'], ['platform', 'desc', 'Sumber (Z-A)'],
 ];
 const PAGE_SIZE = 25;
-const DEFAULT_F = { q: '', status: '', platform: '', dataType: '', assignee: '', complaint: '', survey: '', awaiting: false, overdue: false, blocked: false, sort: 'lastContactAt', dir: 'desc', page: 1 };
+const DEFAULT_F = { q: '', status: '', platform: '', dataType: '', assignee: '', complaint: '', awaiting: false, overdue: false, blocked: false, sort: 'lastContactAt', dir: 'desc', page: 1 };
 
 // Format nomor untuk TAMPILAN saja (salinan sederhana dari kontrak formatPhone; data kanonik tetap angka).
 export function formatPhone(phone, mode = 'digits') {
@@ -141,7 +141,6 @@ export async function mount(el) {
         <select id="f-source" class="${INP} !w-auto" aria-label="Filter sumber"><option value="">Semua Sumber Leads</option></select>
         <select id="f-status" class="${INP} !w-auto" aria-label="Filter status"><option value="">Semua Status Leads</option></select>
         <select id="f-complaint" class="${INP} !w-auto" aria-label="Filter keluhan"><option value="">Semua keluhan</option></select>
-        <select id="f-survey" class="${INP} !w-auto" aria-label="Filter survei"><option value="">Semua survei</option><option value="answered">Survei dijawab</option><option value="bad">Survei perlu perhatian</option><option value="pending">Survei menunggu jawaban</option></select>
         <select id="f-assignee" class="${INP} !w-auto" aria-label="Filter penanggung jawab"><option value="">Semua penanggung jawab</option></select>
         <select id="f-sort" class="${INP} !w-auto" aria-label="Urutkan">${SORT_OPTS.map(([s, d, t]) => `<option value="${s}:${d}">${t}</option>`).join('')}</select>
         ${check('f-awaiting', 'Perlu dibalas')}${check('f-overdue', 'Follow-up lewat')}${check('f-blocked', 'Tampilkan terblokir')}
@@ -178,7 +177,6 @@ export async function mount(el) {
     else if (t.id === 'f-data') f.dataType = t.value;
     else if (t.id === 'f-assignee') f.assignee = t.value;
     else if (t.id === 'f-complaint') f.complaint = t.value;
-    else if (t.id === 'f-survey') f.survey = t.value;
     else if (t.id === 'f-sort') [f.sort, f.dir] = t.value.split(':');
     else if (t.id === 'f-awaiting') f.awaiting = t.checked;
     else if (t.id === 'f-overdue') f.overdue = t.checked;
@@ -246,7 +244,6 @@ function qs(withPage = true) {
   if (f.dataType) p.set('dataType', f.dataType);
   if (f.assignee) p.set('assignee', f.assignee);
   if (f.complaint) p.set('complaint', f.complaint);
-  if (f.survey) p.set('survey', f.survey);
   if (f.awaiting) p.set('awaiting', '1');
   if (f.overdue) p.set('overdue', '1');
   if (f.blocked) p.set('blocked', '1');
@@ -266,7 +263,6 @@ async function loadList() {
     meta = { statuses: d.statuses, dataTypes: d.dataTypes, hotStages: d.hotStages || [], platforms: d.platforms, assignees: d.assignees || [] };
     fillAssignee(d.assignees || [], d.myTasks || 0);
     fillComplaint(d.complaintCategories || []);
-    if ($('#f-survey')) $('#f-survey').value = f.survey || '';
     fillSelect('#f-source', d.platforms, f.platform);
     fillSelect('#f-status', d.statuses, f.status);
     const sortSel = $('#f-sort');
@@ -405,37 +401,6 @@ const phoneSpan = (p) => `<span data-phone="${esc(p)}">${esc(fmtPhone(p))}</span
 const hotCand = (l) => l.hotCandidate && l.status !== 'Hot Leads';
 const pill = (text, cls, title = '') => `<span ${title ? `title="${esc(title)}"` : ''} class="inline-block px-2 py-0.5 rounded-full text-[11px] font-medium ${cls}">${esc(text)}</span>`;
 
-// Survei setelah kunjungan: kondisi 1-4, kepuasan 1-5.
-function surveyPill(l) {
-  const s = l.survey;
-  if (!s) return '';
-  if (s.answeredAt) return pill(`Survei: kondisi ${s.condition ?? '-'}, puas ${s.satisfaction ?? '-'}`, s.bad ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800', s.bad ? 'Jawaban survei perlu perhatian admin' : 'Survei dijawab');
-  if (s.sentAt) return pill('Survei terkirim', 'bg-gray-100 text-gray-700', 'Menunggu jawaban customer');
-  if (s.status === 'cancelled') return pill('Survei batal', 'bg-gray-100 text-gray-500', s.reason || '');
-  if (s.dueAt) return pill('Survei dijadwalkan', 'bg-gray-100 text-gray-700', 'Dikirim ' + fmtDT(s.dueAt));
-  return '';
-}
-
-const COND_TXT = { 1: 'Jauh lebih baik', 2: 'Lebih baik', 3: 'Sama saja', 4: 'Memburuk' };
-function surveyBlock(l) {
-  const s = l.survey;
-  if (!s) return '';
-  const rows = [];
-  if (s.visitAt) rows.push(`Kunjungan: ${esc(fmtDT(s.visitAt))}`);
-  if (s.sentAt) rows.push(`Terkirim: ${esc(fmtDT(s.sentAt))} (${s.via === 'template' ? 'template' : 'pesan biasa'})`);
-  else if (s.status === 'cancelled') rows.push(`Batal: ${esc(s.reason || '')}`);
-  else if (s.dueAt) rows.push(`Dijadwalkan: ${esc(fmtDT(s.dueAt))}`);
-  if (s.answeredAt) {
-    rows.push(`Kondisi: <b>${esc(s.condition ?? '-')}</b>${s.condition ? ' (' + esc(COND_TXT[s.condition] || '') + ')' : ''} · Kepuasan: <b>${esc(s.satisfaction ?? '-')}</b>/5`);
-    rows.push(`Jawaban: "${esc(s.raw || '')}" (${esc(fmtDT(s.answeredAt))})`);
-  }
-  const hist = (l.surveyHistory || []).slice(-5).reverse().map((h) => `<li>${esc(fmtDT(h.answeredAt))}: kondisi ${esc(h.condition ?? '-')}, puas ${esc(h.satisfaction ?? '-')}${h.bad ? ' <span class="text-red-700">(perlu perhatian)</span>' : ''}</li>`).join('');
-  return `<fieldset class="border border-gray-200 rounded-lg p-3 space-y-1 text-sm"><legend class="font-medium text-gray-700 text-sm mb-1 px-1">Survei setelah kunjungan</legend>
-    ${s.bad ? '<p class="bg-red-50 text-red-800 rounded-lg p-2">Jawaban survei buruk: hubungi customer.</p>' : ''}
-    ${rows.map((r) => `<div>${r}</div>`).join('')}
-    ${hist ? `<div class="text-xs text-gray-500 mt-1">Riwayat:</div><ul class="text-xs text-gray-600 list-disc pl-5">${hist}</ul>` : ''}</fieldset>`;
-}
-
 const rupiah = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
 function revenueBlock(l) {
   if (l.hotStage !== 'Won' && !l.revenue) return '';
@@ -457,7 +422,6 @@ function nameCell(l) {
     l.assignee && pill('PJ: ' + l.assignee, 'bg-sky-100 text-sky-800', 'Penanggung jawab lead ini'),
     l.complaint?.category && pill('Keluhan: ' + l.complaint.category, 'bg-violet-100 text-violet-800', [l.complaint.story, l.complaint.duration && 'Lama: ' + l.complaint.duration].filter(Boolean).join(' | ')),
     l.complaintEmergency && pill('Tanda bahaya', 'bg-red-600 text-white', l.complaintEmergency.reason),
-    surveyPill(l),
     !l.phone && pill('Nomor belum terbaca', 'bg-gray-200 text-gray-700', 'Lead hanya punya LID/BSUID: nomor WhatsApp belum diketahui'),
   ].filter(Boolean).join(' ');
   return `<div class="font-medium text-gray-900">${esc(l.name || 'Tanpa nama')}</div><div class="text-xs text-gray-500">${l.phone ? phoneSpan(l.phone) : esc(l.lid ? 'LID ' + l.lid : '-')}</div>
@@ -499,7 +463,7 @@ const actionCell = (l) => `<div class="flex flex-wrap gap-2 items-center">
   ${l.phone ? `<a href="#/percakapan?phone=${encodeURIComponent(l.phone)}" aria-label="Buka percakapan dengan ${esc(label(l))}" class="text-xs font-medium text-brand-700 underline hover:text-brand-900">Buka percakapan</a>` : ''}
   <button type="button" data-act="edit" data-id="${esc(l.id)}" aria-label="Edit lead ${esc(label(l))}" class="text-xs font-medium px-2 py-1 rounded border border-gray-300 hover:bg-gray-50">Edit</button></div>`;
 
-const filtersActive = () => !!(f.q || f.status || f.platform || f.dataType || f.assignee || f.complaint || f.survey || f.awaiting || f.overdue);
+const filtersActive = () => !!(f.q || f.status || f.platform || f.dataType || f.assignee || f.complaint || f.awaiting || f.overdue);
 
 function renderList() {
   const area = $('#list-area');
@@ -749,7 +713,6 @@ async function openEdit(id, trigger) {
       ${field('Cerita keluhan', `<textarea name="c_story" maxlength="300" rows="2" class="${INP}">${esc(l.complaint?.story || '')}</textarea>`)}
       ${field('Sudah berapa lama', `<input name="c_duration" maxlength="60" class="${INP}" value="${esc(l.complaint?.duration || '')}">`)}
     </fieldset>
-    ${surveyBlock(l)}
     ${revenueBlock(l)}
     <fieldset class="border border-gray-200 rounded-lg p-3 space-y-2"><legend class="${h3} px-1">Follow-up</legend>
       <div class="flex gap-2"><input type="date" id="fu-date" class="${INP}" aria-label="Tanggal follow-up" value="${esc(l.followUpDate || '')}">${act('fu-clear', 'Kosongkan')}</div>

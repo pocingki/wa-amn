@@ -55,7 +55,7 @@ Titik status di kanan atas menunjukkan sambungan WhatsApp: hijau = tersambung; a
 - Bila keluhan cocok dengan tanda bahaya: bot menyarankan segera ke IGD/dokter, **bot berhenti (admin mengambil alih)**, percakapan ditandai perlu perhatian, dan lead diberi label merah "Tanda bahaya". Segera hubungi customer.
 - Konsultasi gratis hanya lewat WhatsApp dari basis pengetahuan; bot selalu menyampaikan bahwa itu informasi awal dan customer bisa menghubungi admin. Bot tidak mendiagnosis, tidak menjanjikan kesembuhan, dan tidak menyarankan obat.
 
-## 3c. Template WhatsApp (pengingat H-1 & survei)
+## 3c. Template WhatsApp (pengingat H-1, form pernyataan, kritik & saran)
 
 WhatsApp resmi hanya mengizinkan pesan bebas dalam 24 jam sejak pesan terakhir customer. Di luar itu harus memakai **template** yang disetujui Meta (berbayar per pesan).
 
@@ -66,19 +66,16 @@ WhatsApp resmi hanya mengizinkan pesan bebas dalam 24 jam sejak pesan terakhir c
    tanggal={tanggal}
    jam={jam}
    ```
-   Nilai yang tersedia: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}` `{admin}`.
+   Nilai yang tersedia: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}` `{admin}`, dan `{link}` untuk dua template form.
 3. Simpan, lalu pakai **Kirim uji** ke nomor Anda sendiri (mengirim 1 pesan template sungguhan, berbayar).
 
 - Pengingat H-1: dalam 24 jam dikirim sebagai pesan biasa (gratis); di luar 24 jam memakai template **pengingat H-1**. Tanpa template, pengingat tidak dikirim dan percakapan ditandai perlu perhatian (seperti sebelumnya).
 
-## 3d. Terima kasih + survei setelah kunjungan
+- Form pernyataan & kritik & saran: link dikirim oleh **Acesio** lewat WA-AMN (`POST /api/v1/messages`, izin `messages:send`). Dalam 24 jam dikirim sebagai pesan biasa; di luar 24 jam memakai template **form pernyataan** / **kritik & saran**. Tanpa template, kiriman ditolak dan Acesio menampilkan status **Gagal kirim** beserta alasannya.
 
-- Aktifkan di **Pengaturan → Notifikasi & data → Terima kasih + survei**. **Matikan pesan terima kasih bawaan Acesio** (Acesio → Pengaturan → Integrasi WhatsApp keluar) agar customer tidak menerima dua pesan.
-- Saat kunjungan tercatat di Acesio, survei dijadwalkan **12 jam** kemudian. Bila jatuh di jam tenang **21.00–08.00 WIB**, ditunda ke 08.00. Survei **tidak pernah dikirim lebih dari 24 jam** setelah kunjungan; bila lewat, dibatalkan.
-- Dalam 24 jam sejak pesan terakhir customer dikirim sebagai pesan biasa; di luar itu memakai template **survei**. Isi template di Watzap sebaiknya sama dengan teks survei di Pengaturan.
-- Customer menjawab dengan dua angka, contoh `2 5`: **kondisi** 1 jauh lebih baik, 2 lebih baik, 3 sama saja, 4 memburuk; **kepuasan** 1–5 (5 sangat puas). Format `kondisi 2 kepuasan 5` dan `25` juga diterima.
-- Jawaban **buruk** (bawaan: kondisi 3–4 atau kepuasan 1–2; bisa diubah) → balasan permintaan maaf, percakapan perlu perhatian, label merah di CRM, filter **Survei perlu perhatian**. Hubungi customer.
-- Hasil survei tampil di detail lead (dengan riwayat), filter CRM, dan ekspor CSV.
+## 3d. Survei setelah kunjungan (dihapus)
+
+Survei kepuasan lama (balasan dua angka) sudah dihapus. Kepuasan customer kini dikumpulkan lewat **Kritik & Saran** di Acesio (bintang kepuasan layanan dan terapis, kritik, saran), yang dikirim otomatis setelah jadwal selesai. Data survei lama di lead tetap tersimpan, tetapi tidak ditampilkan lagi.
 
 ## 3e. Pendapatan lewat WhatsApp & KPI
 

@@ -92,7 +92,7 @@ export function buildSettingsPatch(v, cur = {}) {
       reminderH1Message: clip('crmH1Message', 1000), reminderH0Message: clip('crmH0Message', 1000),
     };
   }
-  if ('tplForm' in v) { // template Watzap, survei, target KPI (tab Notifikasi & data)
+  if ('tplForm' in v) { // template Watzap, target KPI (tab Notifikasi & data)
     const params = (k, label) => {
       const out = {};
       for (const line of String(v[k] ?? '').split(/\r?\n/)) {
@@ -114,22 +114,9 @@ export function buildSettingsPatch(v, cur = {}) {
     const lang = (k) => String(v[k] ?? '').trim() || 'id';
     p.waTemplates = {
       reminderH1: { name: tname('tplH1Name', 'pengingat H-1'), language: lang('tplH1Lang'), params: params('tplH1Params', 'Variabel template pengingat H-1') },
-      survey: { name: tname('tplSvName', 'survei'), language: lang('tplSvLang'), params: params('tplSvParams', 'Variabel template survei') },
+      consentForm: { name: tname('tplCfName', 'form pernyataan'), language: lang('tplCfLang'), params: params('tplCfParams', 'Variabel template form pernyataan') },
+      feedbackForm: { name: tname('tplFbName', 'kritik & saran'), language: lang('tplFbLang'), params: params('tplFbParams', 'Variabel template kritik & saran') },
     };
-    const sv = {};
-    const int = (k, label, min, max, target, key) => {
-      const n = Number(String(v[k] ?? '').trim());
-      if (!Number.isInteger(n) || n < min || n > max) errors.push({ field: k, msg: `${label} harus bilangan bulat ${min}-${max}.` });
-      else target[key] = n;
-    };
-    sv.enabled = v.svEnabled === 'on';
-    int('svDelay', 'Jeda survei setelah kunjungan', 1, 23, sv, 'delayHours');
-    int('svQuietStart', 'Awal jam tenang', 0, 23, sv, 'quietStartHour');
-    int('svQuietEnd', 'Akhir jam tenang', 0, 23, sv, 'quietEndHour');
-    int('svBadCond', 'Batas kondisi buruk', 1, 4, sv, 'badConditionMin');
-    int('svBadSat', 'Batas kepuasan buruk', 1, 5, sv, 'badSatisfactionMax');
-    for (const [k, key] of [['svMessage', 'message'], ['svThanks', 'thanksMessage'], ['svBad', 'badMessage']]) sv[key] = String(v[k] ?? '').trim().slice(0, 1000);
-    p.survey = sv;
     const kt = {};
     for (const [k, max] of [['chats', 1e6], ['newPatients', 1e6], ['consultations', 1e6], ['bookings', 1e6], ['bookingConversion', 100], ['attended', 1e6], ['repeatRate', 100], ['revenue', 1e12]]) {
       const raw = String(v['kpi_' + k] ?? '').replace(/[^0-9.]/g, '');
@@ -487,8 +474,7 @@ function render() {
   const A = { ...AI_DEFAULTS, ...(S.ai && typeof S.ai === 'object' ? S.ai : {}) };
   const A_CRM = { enabled: false, askBooking: true, autoSubmit: true, formIntro: '', dpMessage: '', proofMessage: '', dpNotReceivedMessage: '', dpAmount: '', bankAccounts: '', followUpDelaysMinutes: [180], followUpMessages: [''], remindersEnabled: true, reminderH1Time: '09:00', reminderH0Time: '07:00', reminderH1Message: '', reminderH0Message: '', ...(S.crmAgent && typeof S.crmAgent === 'object' ? S.crmAgent : {}) };
   const dis = canEdit ? '' : 'disabled';
-  const TP = { reminderH1: { name: '', language: 'id', params: {}, ...(S.waTemplates?.reminderH1 || {}) }, survey: { name: '', language: 'id', params: {}, ...(S.waTemplates?.survey || {}) } };
-  const SV = { enabled: false, delayHours: 12, quietStartHour: 21, quietEndHour: 8, message: '', thanksMessage: '', badMessage: '', badConditionMin: 3, badSatisfactionMax: 2, ...(S.survey || {}) };
+  const TP = { reminderH1: { name: '', language: 'id', params: {}, ...(S.waTemplates?.reminderH1 || {}) }, consentForm: { name: '', language: 'id', params: {}, ...(S.waTemplates?.consentForm || {}) }, feedbackForm: { name: '', language: 'id', params: {}, ...(S.waTemplates?.feedbackForm || {}) } };
   const KT = S.kpiTargets || {};
   const paramText = (o) => Object.entries(o || {}).map(([k, x]) => `${k}=${x}`).join('\n');
   const phoneFmt = PHONE_FORMATS.includes(S.phoneFormat) ? S.phoneFormat : 'digits';
@@ -569,13 +555,19 @@ function render() {
           ${field('Bahasa', `<input name="tplH1Lang" class="${INP}" value="${esc(TP.reminderH1.language || 'id')}" ${dis}>`)}
           ${field('Variabel', `<textarea name="tplH1Params" rows="3" class="${INP}" placeholder="nama={nama}&#10;tanggal={tanggal}&#10;jam={jam}" ${dis}>${esc(paramText(TP.reminderH1.params))}</textarea>`)}
         </div>
+        <p class="text-xs text-gray-600">Dua template berikut dipakai Acesio untuk mengirim link Form Pernyataan (saat jadwal dibuat) dan Kritik &amp; Saran (setelah terapi). Placeholder tambahan: <code>{link}</code>. Contoh isi template: "Halo {{nama}}, sebelum terapi pada {{tanggal}} pukul {{jam}} mohon isi Form Pernyataan: {{link}}".</p>
         <div class="grid sm:grid-cols-3 gap-3">
-          ${field('Nama template survei', `<input name="tplSvName" class="${INP}" value="${esc(TP.survey.name || '')}" placeholder="survei_kunjungan" ${dis}>`)}
-          ${field('Bahasa', `<input name="tplSvLang" class="${INP}" value="${esc(TP.survey.language || 'id')}" ${dis}>`)}
-          ${field('Variabel', `<textarea name="tplSvParams" rows="3" class="${INP}" placeholder="nama={nama}&#10;klinik={klinik}" ${dis}>${esc(paramText(TP.survey.params))}</textarea>`)}
+          ${field('Nama template form pernyataan', `<input name="tplCfName" class="${INP}" value="${esc(TP.consentForm.name || '')}" placeholder="form_pernyataan" ${dis}>`)}
+          ${field('Bahasa', `<input name="tplCfLang" class="${INP}" value="${esc(TP.consentForm.language || 'id')}" ${dis}>`)}
+          ${field('Variabel', `<textarea name="tplCfParams" rows="3" class="${INP}" placeholder="nama={nama}&#10;tanggal={tanggal}&#10;jam={jam}&#10;link={link}" ${dis}>${esc(paramText(TP.consentForm.params))}</textarea>`)}
+        </div>
+        <div class="grid sm:grid-cols-3 gap-3">
+          ${field('Nama template kritik & saran', `<input name="tplFbName" class="${INP}" value="${esc(TP.feedbackForm.name || '')}" placeholder="kritik_saran" ${dis}>`)}
+          ${field('Bahasa', `<input name="tplFbLang" class="${INP}" value="${esc(TP.feedbackForm.language || 'id')}" ${dis}>`)}
+          ${field('Variabel', `<textarea name="tplFbParams" rows="3" class="${INP}" placeholder="nama={nama}&#10;link={link}" ${dis}>${esc(paramText(TP.feedbackForm.params))}</textarea>`)}
         </div>
         ${canEdit ? `<div class="flex flex-wrap items-end gap-2 bg-gray-50 rounded-lg p-3">
-          <label class="text-sm font-medium">Uji kirim template<select id="tpl-test-kind" class="${INP} mt-1 !w-auto"><option value="reminderH1">Pengingat H-1</option><option value="survey">Survei</option></select></label>
+          <label class="text-sm font-medium">Uji kirim template<select id="tpl-test-kind" class="${INP} mt-1 !w-auto"><option value="reminderH1">Pengingat H-1</option><option value="consentForm">Form pernyataan</option><option value="feedbackForm">Kritik &amp; saran</option></select></label>
           <label class="text-sm font-medium">Ke nomor (62...)<input id="tpl-test-phone" inputmode="numeric" class="${INP} mt-1 !w-48" placeholder="62812xxxxxxx"></label>
           <button type="button" id="tpl-test" class="${BTN_LIGHT}">Kirim uji</button>
           <p class="text-xs text-gray-500 w-full">Simpan pengaturan dulu. Mengirim 1 pesan template sungguhan (berbayar) dengan nilai contoh.</p>
@@ -583,22 +575,6 @@ function render() {
         </div>` : ''}
       </fieldset>
 
-      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Terima kasih + survei setelah kunjungan</legend>
-        ${chk('svEnabled', SV.enabled, 'Kirim survei setelah kunjungan', 'Dijadwalkan saat kunjungan tercatat di Acesio. Matikan pesan terima kasih bawaan Acesio (integrasi WhatsApp keluar) agar customer tidak menerima dua pesan.', dis)}
-        <div class="grid sm:grid-cols-3 gap-3">
-          ${field('Kirim setelah (jam)', `<input name="svDelay" type="number" min="1" max="23" class="${INP}" value="${esc(SV.delayHours)}" ${dis}>`, 'Bawaan 12 jam')}
-          ${field('Jam tenang mulai', `<input name="svQuietStart" type="number" min="0" max="23" class="${INP}" value="${esc(SV.quietStartHour)}" ${dis}>`, 'WIB, bawaan 21')}
-          ${field('Jam tenang selesai', `<input name="svQuietEnd" type="number" min="0" max="23" class="${INP}" value="${esc(SV.quietEndHour)}" ${dis}>`, 'Ditunda ke jam ini, bawaan 8')}
-        </div>
-        <p class="text-xs text-gray-600">Tidak pernah dikirim lebih dari 24 jam setelah kunjungan; bila lewat, dibatalkan. Dalam 24 jam sejak pesan terakhir customer dikirim sebagai pesan biasa (gratis), selain itu memakai template survei di atas.</p>
-        ${field('Pesan survei (pesan biasa)', `<textarea name="svMessage" rows="5" maxlength="1000" class="${INP}" ${dis}>${esc(SV.message)}</textarea>`, 'Isi template di Watzap sebaiknya sama. Jawaban: dua angka (kondisi 1-4, kepuasan 1-5), contoh "2 5".')}
-        ${field('Balasan setelah dijawab', `<textarea name="svThanks" rows="2" maxlength="1000" class="${INP}" ${dis}>${esc(SV.thanksMessage)}</textarea>`)}
-        ${field('Balasan bila jawaban buruk', `<textarea name="svBad" rows="2" maxlength="1000" class="${INP}" ${dis}>${esc(SV.badMessage)}</textarea>`)}
-        <div class="grid sm:grid-cols-2 gap-3">
-          ${field('Buruk bila kondisi minimal', `<input name="svBadCond" type="number" min="1" max="4" class="${INP}" value="${esc(SV.badConditionMin)}" ${dis}>`, '3 = sama saja, 4 = memburuk')}
-          ${field('Buruk bila kepuasan maksimal', `<input name="svBadSat" type="number" min="1" max="5" class="${INP}" value="${esc(SV.badSatisfactionMax)}" ${dis}>`, '1-5; bawaan 2')}
-        </div>
-      </fieldset>
 
       <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Target KPI bulanan</legend>
         <p class="text-xs text-gray-600">0 atau kosong = tanpa target. Tampil di CRM &rarr; KPI Bulanan (hijau tercapai, merah belum).</p>

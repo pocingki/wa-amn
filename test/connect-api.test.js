@@ -179,6 +179,28 @@ test('pesan: dry-run tercatat di percakapan, idempotensi tidak menggandakan, dan
   assert.equal((await v1(token, 'POST', '/api/v1/messages', { phone, text: 'x' }, { 'idempotency-key': 'pendek' })).status, 400);
 });
 
+test('pesan dengan template (link form Acesio): di luar 24 jam wajib template; setelah diatur dikirim sebagai template', async () => {
+  const { token } = await newKey(['messages:send']);
+  const phone = '6281200000040';
+  const body = { phone, name: 'Sinta', text: 'Halo Sinta, isi form: https://acesio.contoh.id/f/abc', template: 'consentForm', vars: { nama: 'Sinta', link: 'https://acesio.contoh.id/f/abc' } };
+  const none = await v1(token, 'POST', '/api/v1/messages', body);
+  assert.equal(none.status, 409, JSON.stringify(none.json));
+  assert.equal(none.json.code, 'TEMPLATE_REQUIRED');
+  assert.equal((await v1(token, 'POST', '/api/v1/messages', { ...body, template: 'lain' })).status, 400);
+
+  const s = await admin.put('/api/settings', { waTemplates: { consentForm: { name: 'form_pernyataan', language: 'id', params: { nama: '{nama}', link: '{link}' } } } });
+  assert.equal(s.status, 200, s.text);
+  const ok = await v1(token, 'POST', '/api/v1/messages', body);
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.equal(ok.json.via, 'template');
+  const basic = new Client(srv.base, { mode: 'basic' });
+  const conv = (await basic.get(`/api/conversations/${phone}`)).json;
+  const bot = conv.messages.filter((m) => m.by === 'bot').pop();
+  assert.match(bot.text, /\[Template form_pernyataan\].*link: https:\/\/acesio\.contoh\.id\/f\/abc/);
+  const plain = await v1(token, 'POST', '/api/v1/messages', { phone: '6281200000041', text: 'tanpa template' });
+  assert.equal(plain.json.via, 'text', 'tanpa template tetap pesan biasa');
+});
+
 test('pesan: kontak diblokir ditolak dan batas harian per kunci ditegakkan', async () => {
   const { token } = await newKey(['messages:send', 'leads:write'], { messagesPerDay: 2 });
   await v1(token, 'PUT', '/api/v1/contacts/6281200000030', { name: 'Blok' });

@@ -6,7 +6,6 @@ import { load, save } from './jsonfile.js';
 import { hasAiKey, hasVisionKey } from './ai-secret.js';
 import { AGENT_DEFAULTS } from './crm-agent.js';
 import { TEMPLATE_DEFAULTS, sanitizeTemplates } from './wa-templates.js';
-import { SURVEY_DEFAULTS, sanitizeSurvey } from './survey.js';
 import { KPI_TARGET_DEFAULTS, sanitizeKpiTargets } from './kpi.js';
 import { normalizeHex, checkBase } from '../public/assets/js/brand-color.js';
 
@@ -54,8 +53,7 @@ export const DEFAULTS = {
   maxMediaMB: 16,
   retentionDays: 0, // 0 = simpan selamanya
   inactiveDays: 90, // Patient tanpa kunjungan Acesio lebih dari N hari -> Inactive
-  waTemplates: structuredClone(TEMPLATE_DEFAULTS), // template Watzap di luar 24 jam (pengingat H-1, survei)
-  survey: { ...SURVEY_DEFAULTS }, // terima kasih + survei setelah kunjungan
+  waTemplates: structuredClone(TEMPLATE_DEFAULTS), // template Watzap di luar 24 jam (pengingat H-1, form pernyataan, kritik & saran)
   kpiTargets: { ...KPI_TARGET_DEFAULTS }, // target KPI bulanan (0 = tanpa target)
   notify: { webhookUrl: '', telegramBotToken: '', telegramChatId: '', onHot: true, onDisconnected: true, attentionMinutes: 30 },
   // Kata salam: pesan nomor lama hanya memicu pembuka bila salah satunya muncul di 3 kata pertama ('p' hanya bila seluruh pesan).
@@ -336,7 +334,6 @@ function clean(p, base) {
   }
   for (const k of ['openingMessage', 'fallbackMessage', 'handoverMessage', 'completionMessage']) if (k in p) o[k] = str(p[k], 2000);
   if ('waTemplates' in p) o.waTemplates = { ...(base?.waTemplates || TEMPLATE_DEFAULTS), ...sanitizeTemplates(p.waTemplates) };
-  if ('survey' in p) o.survey = { ...(base?.survey || SURVEY_DEFAULTS), ...sanitizeSurvey(p.survey) };
   if ('kpiTargets' in p) o.kpiTargets = { ...(base?.kpiTargets || KPI_TARGET_DEFAULTS), ...sanitizeKpiTargets(p.kpiTargets) };
   if ('menuAdminChoice' in p) {
     const v = String(p.menuAdminChoice ?? '').trim();
@@ -439,7 +436,6 @@ function normalize(saved) {
   delete s.slangMap;
   s.notify = { ...DEFAULTS.notify, ...(saved.notify && typeof saved.notify === 'object' ? saved.notify : {}) };
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-  s.survey = { ...SURVEY_DEFAULTS, ...obj(saved.survey) };
   s.kpiTargets = { ...KPI_TARGET_DEFAULTS, ...obj(saved.kpiTargets) };
   s.waTemplates = Object.fromEntries(Object.entries(TEMPLATE_DEFAULTS).map(([k, d]) => [k, { ...d, ...obj(obj(saved.waTemplates)[k]) }]));
   s.ai = cleanAi(saved.ai, DEFAULTS.ai, false);

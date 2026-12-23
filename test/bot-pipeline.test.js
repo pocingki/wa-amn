@@ -524,22 +524,3 @@ test('keluhan: meta AI tersimpan ke lead; profil dikirim ke AI; tanda bahaya -> 
   assert.match(ai2.calls[0].profile, /Keluhan sudah tercatat/);
 });
 
-// ---------- jawaban survei (MOCK) ----------
-test('survei: jawaban "4 1" dicatat, balasan maaf, perlu perhatian, tanpa AI; teks biasa tetap ke AI', async () => {
-  const leads = [{ id: 'S1', phone: '6281', lid: null, name: 'Sinta', data: {}, survey: { status: 'sent', sentAt: NOW - 3600e3, visitAt: NOW - 13 * 3600e3 } }];
-  const ai = fakeAi([{ ok: true, text: 'Jawaban AI' }]);
-  const h = mk({ S: { ...SAI, survey: { enabled: true } }, leads, ai, plan: planOf(aiSlot) });
-  h.d.ingest = () => ({ created: false, ignored: false, lead: leads[0], changes: [] });
-  await processIncoming(M({ text: '4 1' }), h.d);
-  assert.equal(ai.calls.length, 0, 'AI tidak dipanggil untuk jawaban survei');
-  assert.equal(leads[0].survey.status, 'answered');
-  assert.equal(leads[0].survey.condition, 4);
-  assert.equal(leads[0].survey.bad, true);
-  assert.match(h.sent[0], /admin kami akan segera menghubungi/);
-  const conv = h.st.get('6281');
-  assert.equal(conv.needsAttention, true);
-  assert.match(conv.attentionReason, /Survei buruk/);
-  // setelah dijawab, pesan berikutnya kembali normal (AI)
-  await processIncoming(M({ text: '2 5' }), h.d);
-  assert.equal(ai.calls.length, 1);
-});

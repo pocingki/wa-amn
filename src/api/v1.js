@@ -10,6 +10,16 @@ import { normPhone } from '../bot-validate.js';
 import { emit } from '../events.js';
 import * as retention from '../retention.js';
 import * as visits from '../patient-visits.js';
+import { templateOf, buildParameter, templateNote } from '../wa-templates.js';
+
+// Template yang boleh diminta aplikasi lewat /api/v1/messages (pesan di luar jendela 24 jam WhatsApp resmi).
+const APP_TEMPLATES = ['consentForm', 'feedbackForm'];
+const WINDOW_MS = 23.5 * 3600_000;
+const lastCustomerAt = (conv) => {
+  let t = 0;
+  for (const m of conv?.messages || []) if (m.by === 'customer' && m.type !== 'reaction' && m.type !== 'system') t = Math.max(t, m.ts || 0);
+  return t;
+};
 
 const CONTACT = /^\/api\/v1\/contacts\/([^/]+)$/;
 const MAX_NOTES = 200;
@@ -89,7 +99,7 @@ function putContact(ctx, phoneRaw, b) {
   if (name && !lead.name) patch.name = name;
   if (data) patch.apps = { ...(lead.apps || {}), [ctx.app.app]: { ...((lead.apps || {})[ctx.app.app] || {}), ...data, updatedAt: new Date().toISOString() } };
   if (Object.keys(patch).length) lead = store.update(lead.id, patch);
-  // Data kunjungan (Acesio: visits + lastVisitAt) -> status Patient/Inactive; kunjungan baru memicu kait (survei).
+  // Data kunjungan (Acesio: visits + lastVisitAt) -> status Patient/Inactive; kunjungan baru memicu kait onNewVisit.
   if (data && Number(data.visits) >= 1 && data.lastVisitAt) {
     const r = visits.applyVisits(lead.id, { visits: data.visits, lastVisitAt: data.lastVisitAt, source: ctx.app.app });
     if (r) {
@@ -109,6 +119,12 @@ async function sendMessage(ctx, b) {
   const text = String(b.text ?? '').trim();
   if (!text) return bad('Pesan kosong');
   if (text.length > 4000) return bad('Pesan terlalu panjang (maks 4000 karakter)');
+  // template (opsional): jenis template Watzap untuk dipakai bila customer belum chat dalam 24 jam terakhir.
+  // vars: nilai placeholder template ({nama} {tanggal} {jam} {link} ...). Dalam 24 jam, `text` dikirim apa adanya (gratis).
+  const tplKind = b.template == null || b.template === '' ? null : String(b.template);
+  if (tplKind && !APP_TEMPLATES.includes(tplKind)) return bad(`template harus salah satu dari: ${APP_TEMPLATES.join(', ')}`);
+  const vars = {};
+  if (isObj(b.vars)) for (const [k, v] of Object.entries(b.vars).slice(0, 12)) if (/^[a-z]{1,20}$/.test(k)) vars[k] = String(v ?? '').slice(0, 300);
 
   let conv = C.get(phone);
   const lead = findLead(phone, conv);
@@ -117,13 +133,30 @@ async function sendMessage(ctx, b) {
 
   const jid = conv?.jid || `${phone}@s.whatsapp.net`;
   const dry = process.env.CONNECT_DRY_RUN === '1';
+  const S = settings.get();
+  const inWindow = !!conv && Date.now() - lastCustomerAt(conv) <= WINDOW_MS;
+  const tpl = tplKind && !inWindow ? templateOf(S, tplKind) : null;
+  if (tplKind && !inWindow && !tpl) {
+    connect.refundMessageQuota(ctx.app.id);
+    return err(409, 'TEMPLATE_REQUIRED', 'Customer belum chat dalam 24 jam terakhir, dan template WhatsApp untuk pesan ini belum diatur di WA-AMN (Pengaturan > Template WhatsApp).');
+  }
+  const via = tpl ? 'template' : 'text';
+  let stored = text;
   let waId;
   if (dry) {
     waId = `dry-${randomUUID().slice(0, 8)}`;
+    if (tpl) stored = templateNote(tpl, buildParameter(tpl, { klinik: S.brandName || '', ...vars }));
   } else {
     try {
-      const send = ctx.sendText || (await import('../whatsapp.js')).sendText;
-      ({ waId } = (await send(jid, text)) || {});
+      if (tpl) {
+        const param = buildParameter(tpl, { klinik: S.brandName || '', admin: S.adminName || '', ...vars });
+        const sendT = ctx.sendTemplate || (await import('../whatsapp.js')).sendTemplate;
+        ({ waId } = (await sendT(jid, tpl.name, tpl.language, param)) || {});
+        stored = templateNote(tpl, param);
+      } else {
+        const send = ctx.sendText || (await import('../whatsapp.js')).sendText;
+        ({ waId } = (await send(jid, text)) || {});
+      }
     } catch (e) {
       const unavailable = e?.code === 'WA_NOT_CONNECTED' || e?.code === 'RATE_LIMIT_TIMEOUT';
       connect.refundMessageQuota(ctx.app.id);
@@ -134,15 +167,15 @@ async function sendMessage(ctx, b) {
   if (b.sensitive === true) {
     // Pesan sensitif (mis. kode OTP): terkirim, tetapi TIDAK disimpan di percakapan dan tidak membuat percakapan baru.
     ctx.audit('v1.message.kirim', { phone, app: ctx.app.app, sensitif: true, dryRun: dry || undefined });
-    return okRes({ ok: true, waId: waId || null, conversation: null, dryRun: dry, stored: false });
+    return okRes({ ok: true, waId: waId || null, conversation: null, dryRun: dry, stored: false, via });
   }
   if (!conv) conv = C.getOrCreate(phone, jid, String(b.name ?? '').trim().slice(0, 100)).conv;
-  const m = C.addMessage(conv, 'bot', text, Date.now());
+  const m = C.addMessage(conv, 'bot', stored, Date.now());
   Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: 'app', sender: `app:${ctx.app.name}` });
   C.save(conv);
   emit('message:new', { phone, by: 'bot', type: 'text' });
-  ctx.audit('v1.message.kirim', { phone, app: ctx.app.app, dryRun: dry || undefined });
-  return okRes({ ok: true, waId: waId || null, conversation: phone, dryRun: dry });
+  ctx.audit('v1.message.kirim', { phone, app: ctx.app.app, via, dryRun: dry || undefined });
+  return okRes({ ok: true, waId: waId || null, conversation: phone, dryRun: dry, via });
 }
 
 function postEvent(ctx, b) {

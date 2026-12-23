@@ -192,7 +192,6 @@ function parseQuery(sp, tz) {
     status: sp.get('status') || '', platform: sp.get('platform') || '', dataType: sp.get('dataType') || '',
     // Keluhan: 'none' = belum diketahui, 'any' = sudah ada, lainnya = kategori (tidak peka huruf besar/kecil).
     complaint: (sp.get('complaint') || '').trim().toLowerCase().slice(0, 60),
-    survey: sp.get('survey') || '',
     awaiting: sp.get('awaiting') === '1', overdue: sp.get('overdue') === '1', blocked: sp.get('blocked') === '1',
     // Penanggung jawab: 'me' = pengguna yang login, 'none' = belum ditugaskan, lainnya = nama pengguna.
     assignee: (sp.get('assignee') || '').trim().toLowerCase().slice(0, 64),
@@ -216,9 +215,6 @@ function select(o) {
       const has = !!(it.complaint && (it.complaint.category || it.complaint.story));
       if (o.complaint === 'none' ? has : o.complaint === 'any' ? !has : cat !== o.complaint) continue;
     }
-    if (o.survey === 'answered' && !it.survey?.answeredAt) continue;
-    if (o.survey === 'bad' && !it.survey?.bad) continue;
-    if (o.survey === 'pending' && !(it.survey && !it.survey.answeredAt && it.survey.sentAt)) continue;
     if (o.awaiting && !it.awaitingReply) continue;
     if (o.overdue && !it.followUpOverdue) continue;
     if (o.assignee === 'none' && it.assignee) continue;
@@ -305,7 +301,7 @@ const cell = (v, guard = true) => {
 function buildCSV(items, tz) {
   let labels = {};
   try { labels = Object.fromEntries((settings.get().requiredFields || []).map((f) => [f.id, f.label])); } catch { /* pakai id */ }
-  const head = ['Nama', 'No WA', 'Sumber', 'Keyword', 'Status', 'Kunjungan', 'Kunjungan Terakhir', 'Keluhan Kategori', 'Keluhan Cerita', 'Keluhan Lama', 'Survei Kondisi', 'Survei Kepuasan', 'Survei Perlu Perhatian', 'Pendapatan WA', 'Tanggal Masuk', 'Kontak Terakhir', 'Follow-up', 'Data Wajib', 'Catatan'];
+  const head = ['Nama', 'No WA', 'Sumber', 'Keyword', 'Status', 'Kunjungan', 'Kunjungan Terakhir', 'Keluhan Kategori', 'Keluhan Cerita', 'Keluhan Lama', 'Pendapatan WA', 'Tanggal Masuk', 'Kontak Terakhir', 'Follow-up', 'Data Wajib', 'Catatan'];
   const lines = items.map((l) => {
     const full = store.all().find((x) => x.id === l.id);
     const notes = (Array.isArray(full?.notes) ? full.notes : []).map((n) => `${n.by}: ${n.text}`).join(' | ');
@@ -314,7 +310,7 @@ function buildCSV(items, tz) {
     return [
       cell(l.name), cell(phone, !/^\+?\d+$/.test(phone)), cell(l.platform), cell(l.keyword), cell(l.status), cell(Number(l.visitCount) || 0, false), cell(l.lastVisitAt ? stamp(l.lastVisitAt, tz) : '', false),
       cell(l.complaint?.category || ''), cell(l.complaint?.story || ''), cell(l.complaint?.duration || ''),
-      cell(l.survey?.answeredAt ? l.survey.condition : '', false), cell(l.survey?.answeredAt ? l.survey.satisfaction : '', false), cell(l.survey?.answeredAt ? (l.survey.bad ? 'Ya' : 'Tidak') : ''),
+
       cell(Number.isFinite(l.revenue?.amount) ? l.revenue.amount : '', false),
       cell(stamp(l.createdAt, tz), false), cell(stamp(l.lastContactAt, tz), false), cell(fu, !/^\d{4}-/.test(fu)),
       cell(Object.entries(l.data || {}).map(([k, v]) => `${labels[k] || (k.charAt(0).toUpperCase() + k.slice(1))}: ${v}`).join('; ')), cell(notes),

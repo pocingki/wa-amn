@@ -1,4 +1,4 @@
-// Template WhatsApp resmi (Watzap WABA) untuk pesan di luar jendela 24 jam: pengingat H-1 dan survei setelah kunjungan.
+// Template WhatsApp resmi (Watzap WABA) untuk pesan di luar jendela 24 jam: pengingat H-1, form pernyataan, kritik & saran.
 // Template dibuat & disetujui Meta di dashboard Watzap (WABA Official -> Templates, kategori Utility).
 // Di WA-AMN hanya disimpan: nama template, bahasa, dan pemetaan variabel bernama -> nilai (boleh memakai placeholder
 // {nama} {tanggal} {jam} {layanan} {klinik} {admin}).
@@ -6,10 +6,13 @@
 //   { api_key, phone_no, template_name, template_language, parameter: [{ <variabel>: <nilai> }] }
 // ASUMSI: autentikasi template sama dengan endpoint teks (api_key) — endpoint teks sudah terbukti nyata; template belum diuji nyata.
 
-export const TEMPLATE_KINDS = ['reminderH1', 'survey'];
+// consentForm / feedbackForm: link Form Pernyataan dan Kritik & Saran yang dikirim Acesio lewat /api/v1/messages (placeholder {link}).
+export const TEMPLATE_KINDS = ['reminderH1', 'consentForm', 'feedbackForm'];
+export const TEMPLATE_LABELS = { reminderH1: 'pengingat H-1', consentForm: 'form pernyataan', feedbackForm: 'kritik & saran' };
 export const TEMPLATE_DEFAULTS = {
   reminderH1: { name: '', language: 'id', params: {} },
-  survey: { name: '', language: 'id', params: {} },
+  consentForm: { name: '', language: 'id', params: {} },
+  feedbackForm: { name: '', language: 'id', params: {} },
 };
 const NAME_RE = /^[a-z0-9_]{1,512}$/; // aturan nama template Meta
 const VAR_RE = /^[a-z0-9_]{1,60}$/; // aturan variabel bernama Watzap/Meta
@@ -41,7 +44,7 @@ export function sanitizeTemplate(x, label) {
 export function sanitizeTemplates(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) throw fail('Pengaturan template tidak valid.');
   const out = {};
-  for (const k of TEMPLATE_KINDS) if (k in p) out[k] = sanitizeTemplate(p[k], k === 'survey' ? 'survei' : 'pengingat H-1');
+  for (const k of TEMPLATE_KINDS) if (k in p) out[k] = sanitizeTemplate(p[k], TEMPLATE_LABELS[k]);
   return out;
 }
 
@@ -50,7 +53,7 @@ export const templateOf = (S, kind) => {
   return t && t.name ? { ...TEMPLATE_DEFAULTS[kind], ...t } : null;
 };
 
-/** Isi nilai variabel dengan placeholder. vars: { nama, tanggal, jam, layanan, klinik, admin }. Nilai kosong -> '-'. */
+/** Isi nilai variabel dengan placeholder. vars: { nama, tanggal, jam, layanan, klinik, admin, link }. Nilai kosong -> '-'. */
 export function buildParameter(tpl, vars = {}) {
   const out = {};
   for (const [k, v] of Object.entries(tpl.params || {})) {

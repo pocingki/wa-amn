@@ -9,7 +9,6 @@ import { plan, setMode, applyReplyEffect, fill } from './bot-plan.js';
 import fs from 'node:fs';
 import * as brandMod from './brand.js';
 import { mergeComplaint, profileText } from './complaint.js';
-import { awaitingAnswer, parseAnswer, recordAnswer, surveyCfg } from './survey.js';
 import { agentCfg, shouldStart, begin as beginForm, step as formStep, checkSlots } from './crm-agent.js';
 
 const BACKOFF = [1000, 3000, 9000]; // jeda antar percobaan kirim
@@ -341,21 +340,7 @@ export async function processIncoming(msg, d) {
   // Percobaan ulang: bila bot sudah membalas pesan ini, jangan membalas lagi (cegah respons ganda).
   const alreadyReplied = !!prior && conv.messages.slice(conv.messages.indexOf(prior) + 1).some((x) => x.by === 'bot');
   let p = { replies: [], attention: null };
-  // Jawaban survei setelah kunjungan ("2 5"): dicatat, dibalas terima kasih, tanpa AI/formulir. Jawaban buruk -> perlu perhatian.
-  let surveyHandled = false;
-  const sLead = res?.lead || null;
-  if (!alreadyReplied && sLead && msg.kind === 'text' && awaitingAnswer(sLead, now)) {
-    const ans = parseAnswer(msg.text);
-    if (ans) {
-      const { patch, bad } = recordAnswer(sLead, ans, msg.text, S, now);
-      d.leads.update(sLead.id, patch);
-      const SC = surveyCfg(S);
-      const reply = fill(bad ? SC.badMessage : SC.thanksMessage, { ...conv, name: blankName(sLead.name) ? conv.name : sLead.name }, S);
-      p = { replies: reply ? [{ text: reply, kind: 'survey_thanks', commit: () => {} }] : [], attention: bad ? { reason: `Survei buruk: kondisi ${ans.condition}, kepuasan ${ans.satisfaction}. Hubungi customer` } : null };
-      surveyHandled = true;
-    }
-  }
-  if (!alreadyReplied && !surveyHandled) {
+  if (!alreadyReplied) {
     const crmLead = findLead(d, msg.phone, msg.lid) || res?.lead || null;
     const ctx = {
       isNewNumber: !!message.isNewNumber,
@@ -365,7 +350,7 @@ export async function processIncoming(msg, d) {
   }
   // Agen CRM: lead Hot -> formulir data; jawaban formulir ditangani agen (bukan balasan biasa).
   let agentX = null;
-  if (!alreadyReplied && !surveyHandled && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot' && !msg.fromPhone) {
+  if (!alreadyReplied && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot' && !msg.fromPhone) {
     try {
       const lead0 = findLead(d, msg.phone, msg.lid) || res?.lead || null;
       if (shouldStart(conv, lead0, S)) await beginForm(d, conv, lead0, now);

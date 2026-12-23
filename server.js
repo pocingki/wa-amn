@@ -479,15 +479,7 @@ process.on('unhandledRejection', (err) => {
 setInterval(() => auth.cleanupSessions(), 10 * 60_000).unref();
 
 // Patient tanpa kunjungan lebih dari N hari (Pengaturan: inactiveDays, bawaan 90) -> Inactive. Dicek tiap jam.
-// Survei setelah kunjungan: kunjungan baru dari Acesio -> jadwalkan (visit + 12 jam, jam tenang, batas 24 jam).
-try {
-  const [pv, sv, st, setm] = await Promise.all([import('./src/patient-visits.js'), import('./src/survey.js'), import('./src/store.js'), import('./src/settings.js')]);
-  pv.onNewVisit((lead) => {
-    const S = setm.get();
-    if (!sv.surveyCfg(S).enabled || !lead?.lastVisitAt) return;
-    st.update(lead.id, { survey: sv.planSurvey(lead, lead.lastVisitAt, S) });
-  });
-} catch (e) { console.error('[survei] kait kunjungan tidak aktif:', e?.message || e); }
+// Survei kepuasan setelah kunjungan sudah dihapus: digantikan Kritik & Saran yang dikirim Acesio (template feedbackForm).
 
 // Migrasi sekali jalan: Data Leads "Existing" -> status Patient (backup database dibuat dulu).
 try {
@@ -524,22 +516,6 @@ async function startFollowUps() {
   } catch (e) { console.error('[follow-up] tidak aktif:', e?.name || 'galat'); }
 }
 
-// Pengirim survei (butuh WhatsApp). Tiap menit.
-async function startSurveys() {
-  if (process.env.DISABLE_WA === '1' || !waMod?.sendText) return;
-  try {
-    const [{ createSurveyRunner }, convs, leads, settings, events] = await Promise.all([
-      import('./src/survey.js'), import('./src/conversations.js'), import('./src/store.js'), import('./src/settings.js'), import('./src/events.js'),
-    ]);
-    createSurveyRunner({
-      leads, convs, getSettings: settings.get, emit: events.emit,
-      sendText: (jid, text) => waMod.sendText(jid, text),
-      sendTemplate: (jid, name, lang, param) => waMod.sendTemplate(jid, name, lang, param),
-      log: (...a) => console.warn('[survei]', ...a),
-    }).start();
-  } catch (e) { console.error('[survei] tidak aktif:', e?.name || 'galat'); }
-}
-
 // Ajukan ulang otomatis + sinkron keputusan Acesio (terima/tolak). Tidak bergantung pada koneksi WhatsApp.
 async function startAcesioSync() {
   if (process.env.NODE_ENV === 'test') return;
@@ -556,6 +532,5 @@ server.listen(PORT, BIND_HOST, () => {
   waMod?.start?.().catch(console.error);
   connect.start();
   startFollowUps();
-  startSurveys();
   startAcesioSync();
 });

@@ -77,7 +77,7 @@ test('admin bisa memilih status Patient/Inactive manual; inactiveDays tersimpan 
   assert.equal((await admin.get('/api/settings')).json.inactiveDays, 60);
 });
 
-test('API: keluhan manual + filter + catatan; Won -> wonAt; koreksi pendapatan; KPI; survei dijadwalkan dari kunjungan; uji template tanpa WA = 502', async () => {
+test('API: keluhan manual + filter + catatan; Won -> wonAt; koreksi pendapatan; KPI; kunjungan dari Acesio -> Patient; uji template tanpa WA = 502', async () => {
   const phone = '6281299990002';
   await v1('PUT', `/api/v1/contacts/${phone}`, { name: 'Uji Keluhan' });
   let lead = (await admin.get('/api/leads?q=6281299990002')).json.leads[0];
@@ -108,22 +108,20 @@ test('API: keluhan manual + filter + catatan; Won -> wonAt; koreksi pendapatan; 
   const csv = await admin.get('/api/leads/export.csv');
   assert.ok(csv.text.includes('"Nyeri lutut"') && csv.text.includes('275000'));
 
-  // survei aktif -> kunjungan baru dijadwalkan
-  await admin.put('/api/settings', { survey: { enabled: true } });
+  // kunjungan baru dari Acesio -> Patient (survei sudah dihapus: tidak ada yang dijadwalkan)
   await v1('PUT', `/api/v1/contacts/${phone}`, { data: { visits: 1, lastVisitAt: new Date().toISOString() } });
   lead = (await admin.get('/api/leads?q=6281299990002')).json.leads[0];
   assert.equal(lead.status, 'Patient');
-  assert.equal(lead.survey.status, 'scheduled');
-  assert.ok(lead.survey.dueAt > Date.now());
+  assert.equal(lead.survey, undefined, 'tidak ada survei');
   assert.ok(lead.firstVisitAt > 0);
 
   // uji template: validasi, lalu tanpa koneksi WA -> 502 (tidak ada pesan terkirim)
-  assert.equal((await admin.post('/api/settings/template-test', { kind: 'survey', phone: '6281299990002' })).status, 400, 'nama template belum diisi');
-  const s = await admin.put('/api/settings', { waTemplates: { survey: { name: 'survei_kunjungan', language: 'id', params: { nama: '{nama}' } } } });
+  assert.equal((await admin.post('/api/settings/template-test', { kind: 'feedbackForm', phone: '6281299990002' })).status, 400, 'nama template belum diisi');
+  const s = await admin.put('/api/settings', { waTemplates: { feedbackForm: { name: 'kritik_saran', language: 'id', params: { nama: '{nama}' } } } });
   assert.equal(s.status, 200, s.text);
-  assert.equal((await admin.post('/api/settings/template-test', { kind: 'survey', phone: '0812' })).status, 400);
-  const t = await admin.post('/api/settings/template-test', { kind: 'survey', phone: '6281299990002' });
+  assert.equal((await admin.post('/api/settings/template-test', { kind: 'feedbackForm', phone: '0812' })).status, 400);
+  const t = await admin.post('/api/settings/template-test', { kind: 'feedbackForm', phone: '6281299990002' });
   assert.equal(t.status, 502, t.text);
   assert.deepEqual(t.json.parameter, { nama: 'Uji' });
-  assert.equal((await admin.put('/api/settings', { waTemplates: { survey: { name: 'Bad Name' } } })).status, 400);
+  assert.equal((await admin.put('/api/settings', { waTemplates: { feedbackForm: { name: 'Bad Name' } } })).status, 400);
 });
