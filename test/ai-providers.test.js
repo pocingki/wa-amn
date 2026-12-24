@@ -501,3 +501,9 @@ test('[MOCK] testConnection: timeout dipetakan ke kind timeout', async () => {
   });
   assert.deepEqual([r.ok, r.kind], [false, 'timeout']);
 });
+
+test('[MOCK] Helipod (openai-compatible): batas belanja kunci = kuota habis, bukan kunci ditolak', async () => {
+  const f = mockFetch(json(403, { error: { message: 'Monthly spend limit reached for this key', type: 'permission_error', code: 'key_spend_limit_reached' } }));
+  const e = await rejects(chat(base('openai-compatible', f, { baseUrl: 'https://ai.helipod.io/v1' })));
+  assert.equal(e.kind, 'quota_provider');
+});

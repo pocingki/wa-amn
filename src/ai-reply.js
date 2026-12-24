@@ -14,6 +14,8 @@ const CONTEXT_MAX_CHARS = 12000;
 const SHORT_QUERY_CHARS = 15;
 
 // Aturan keras: selalu ada di prompt sistem, tidak bisa dimatikan lewat pengaturan.
+const REPLY_MIN_TOKENS = 4096;
+
 export function hardRules(maxReplyChars) {
   return [
     'Jawab HANYA berdasarkan basis pengetahuan di bawah.',
@@ -197,7 +199,10 @@ export function createAiReply({ chat, quota, knowledge, getSettings, getKey, now
       const res = await chat({
         provider: ai.provider, apiKey, baseUrl: ai.baseUrl, model: ai.model,
         system, messages,
-        maxTokens: Math.min(2000, Math.max(64, Math.ceil(maxReplyChars / 2)) + 80), // + ruang baris [KELUHAN]/[DARURAT]
+        // Model yang berpikir dulu (DeepSeek, Gemini 3.x, GPT-5.x, lewat gateway seperti Helipod) menghitung token
+        // berpikir sebagai keluaran: batas kecil membuat jawaban kosong. Panjang balasan tetap dibatasi
+        // maxReplyChars (prompt + truncateNeat); biaya dihitung dari token yang benar-benar dipakai.
+        maxTokens: Math.max(REPLY_MIN_TOKENS, Math.ceil(maxReplyChars / 2) + 80), // + ruang baris [KELUHAN]/[DARURAT]
         timeoutMs: ai.timeoutMs,
       });
       const tags = extractTags(res?.text);

@@ -25,7 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 beforeEach(() => {
   clock = T0;
-  S = { timezone: 'Asia/Jakarta', ai: { monthlyQuota: 1000, perCustomerDailyLimit: 20 } };
+  S = { timezone: 'Asia/Jakarta', ai: { monthlyQuota: 1000 } };
   const q = mk();
   q.usage(); // memastikan tabel ada
   D.getDb().exec('DELETE FROM ai_usage');
@@ -56,15 +56,10 @@ test('batas bulanan: slot ke-(limit+1) ditolak dengan reason monthly; reserved i
   assert.deepEqual([u.month.used, u.month.reserved, u.month.limit, u.month.remaining], [1, 2, 3, 0]);
 });
 
-test('batas harian per customer: customer lain tidak terpengaruh; ganti hari me-reset', () => {
-  S.ai.perCustomerDailyLimit = 2;
+test('tanpa batas per customer: satu customer bisa memakai banyak balasan (hanya kuota bulanan)', () => {
+  S.ai.perCustomerDailyLimit = 2; // pengaturan lama diabaikan
   const q = mk();
-  assert.equal(q.reserve({ key: 'a1', customerKey: 'A' }).ok, true);
-  assert.equal(q.reserve({ key: 'a2', customerKey: 'A' }).ok, true);
-  assert.deepEqual(q.reserve({ key: 'a3', customerKey: 'A' }), { ok: false, reason: 'customer_daily' });
-  assert.equal(q.reserve({ key: 'b1', customerKey: 'B' }).ok, true);
-  clock += 24 * 60 * MIN; // hari berikutnya
-  assert.equal(q.reserve({ key: 'a3', customerKey: 'A' }).ok, true);
+  for (let i = 0; i < 50; i++) assert.equal(q.reserve({ key: `a${i}`, customerKey: 'A' }).ok, true, `balasan ke-${i + 1}`);
 });
 
 test('commit/refund: refund melepas slot, commit idempoten, refund setelah commit dan commit setelah refund tidak berefek', () => {
@@ -112,12 +107,12 @@ test('50 reserve paralel (customer berbeda) lolos tepat sebesar batas bulanan', 
   assert.equal(q.usage().month.reserved, 20);
 });
 
-test('50 reserve paralel (satu customer) lolos tepat sebesar batas harian', async () => {
-  S.ai.perCustomerDailyLimit = 7;
+test('50 reserve paralel (satu customer) dibatasi kuota bulanan saja', async () => {
+  S.ai.monthlyQuota = 7;
   const q = mk();
   const rs = await Promise.all(Array.from({ length: 50 }, (_, i) => Promise.resolve().then(() => q.reserve({ key: `s${i}`, customerKey: 'sama' }))));
   assert.equal(rs.filter((r) => r.ok).length, 7);
-  assert.ok(rs.filter((r) => !r.ok).every((r) => r.reason === 'customer_daily'));
+  assert.ok(rs.filter((r) => !r.ok).every((r) => r.reason === 'monthly'));
 });
 
 test('lintas proses: 4 proses x 25 reserve ke DB yang sama lolos tepat sebesar batas (BEGIN IMMEDIATE)', async () => {
@@ -127,7 +122,7 @@ test('lintas proses: 4 proses x 25 reserve ke DB yang sama lolos tepat sebesar b
   const code = `
     const D = await import(${JSON.stringify(dbSrc)});
     const Q = await import(${JSON.stringify(src)});
-    const q = Q.createQuota({ getDb: D.getDb, now: () => ${T0}, getSettings: () => ({ timezone: 'Asia/Jakarta', ai: { monthlyQuota: 60, perCustomerDailyLimit: 1000 } }) });
+    const q = Q.createQuota({ getDb: D.getDb, now: () => ${T0}, getSettings: () => ({ timezone: 'Asia/Jakarta', ai: { monthlyQuota: 60 } }) });
     let ok = 0;
     for (let i = 0; i < 25; i++) if (q.reserve({ key: process.argv[1] + '-' + i, customerKey: 'c' + i }).ok) ok++;
     process.stdout.write(JSON.stringify({ ok }));
@@ -256,20 +251,19 @@ test('reserved basi dibebaskan oleh reserve() sendiri (tanpa usage() lebih dulu)
   assert.deepEqual([q.usage().month.reserved, q.usage().month.used], [1, 0]);
 });
 
-test('pengaturan kosong/rusak memakai bawaan 1000/20; batas 0 berarti tidak ada slot; kunci wajib', () => {
+test('pengaturan kosong/rusak memakai bawaan 1000; batas 0 berarti tidak ada slot; kunci wajib', () => {
   S = {};
   let q = mk();
   let u = q.usage();
   assert.deepEqual([u.month.limit], [1000]);
-  for (let i = 0; i < 20; i++) assert.equal(q.reserve({ key: `b${i}`, customerKey: 'c' }).ok, true);
-  assert.equal(q.reserve({ key: 'b20', customerKey: 'c' }).reason, 'customer_daily');
+  for (let i = 0; i < 25; i++) assert.equal(q.reserve({ key: `b${i}`, customerKey: 'c' }).ok, true, 'tanpa batas per customer');
 
-  S = { ai: { monthlyQuota: 'abc', perCustomerDailyLimit: -5 } };
+  S = { ai: { monthlyQuota: 'abc' } };
   q = mk();
   u = q.usage();
   assert.equal(u.month.limit, 1000);
 
-  S = { ai: { monthlyQuota: 0, perCustomerDailyLimit: 20 } };
+  S = { ai: { monthlyQuota: 0 } };
   q = mk();
   assert.equal(q.reserve({ key: 'nol', customerKey: 'c9' }).reason, 'monthly');
 

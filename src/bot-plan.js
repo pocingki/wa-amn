@@ -3,6 +3,7 @@
 // Balasan AI TIDAK dibuat di sini: plan() hanya menandai { kind:'ai', needsAi:true, text:'' }; pipeline (B6)
 // yang memanggil penyedia AI dan mengisi teksnya. Modul ini tidak mengimpor modul AI.
 import { isGreeting, isGreetingOnly, isQuestion, isSkip } from './bot-validate.js';
+import { bookingIntent, BOOKING_TRIGGERS } from './booking-intent.js';
 import { bookingLink } from './connect.js';
 
 const MEDIA = new Set(['image', 'audio', 'video', 'sticker', 'document', 'location', 'contact']);
@@ -50,7 +51,8 @@ export function applyReplyEffect(conv, kind, fieldId, now = Date.now()) {
   else if (kind === 'question' || kind === 'reask') {
     conv.pending = fieldId ?? null;
     if (fieldId === REF_ID) conv.refAsked = (conv.refAsked || 0) + 1; // hitung penanyaan referensi pada sesi ini
-  } else if (kind === 'fallback' || kind === 'ai' || kind === 'quota') conv.lastFallbackAt = now; // satu cooldown untuk AI dan fallback
+  } else if (kind === 'ai') conv.lastAiAt = now; // penahan pesan beruntun (AI_BURST_MS), terpisah dari jeda respons default
+  else if (kind === 'fallback' || kind === 'quota') conv.lastFallbackAt = now; // jeda respons default/kuota
   else if (kind === 'completion') conv.completedAt = now;
   else if (kind === 'handover') {
     conv.mode = 'admin';
@@ -78,6 +80,9 @@ const aiEnabled = (S) => !!(S.ai && S.ai.enabled);
  */
 // Permintaan bicara dengan admin/manusia. Sengaja ketat agar "biaya admin" dan sejenisnya tidak memicu.
 const ADMIN_ASK = /\b(bicara|ngobrol|hubungi|hubungkan|sambungkan|minta|mau|ingin|pengen|chat|tanya|konsultasi)\s+(langsung\s+)?(dengan|sama|ke|ama|dgn|sm)?\s*(admin|cs|customer service|manusia|operator|petugas|fisioterapis|terapis)\b/i;
+// Bawaan penahan pesan beruntun (S.ai.burstSeconds menimpa; 0 = mati).
+export const AI_BURST_MS = 10000;
+
 export function wantsAdmin(text, menuChoice = '') {
   const t = String(text || '').trim();
   if (!t) return false;
@@ -118,6 +123,11 @@ export function plan(conv, msg, S, now = Date.now(), ctx = null) {
   // Teks diisi pipeline setelah penyedia AI menjawab; commit hanya menandai cooldown.
   const addAi = () => out.replies.push({ text: '', kind: 'ai', needsAi: true, commit: (c) => applyReplyEffect(c, 'ai', null, now) });
   const cooled = () => now - (conv.lastFallbackAt || 0) >= S.fallbackCooldownMinutes * 60000;
+  // Pesan beruntun (customer mengirim beberapa potongan sekaligus): AI menjawab sekali; isinya tetap terbaca
+  // lewat riwayat percakapan pada jawaban AI berikutnya. Tidak diberi tanda perlu perhatian.
+  const burstMs = Number.isFinite(S.ai?.burstSeconds) ? S.ai.burstSeconds * 1000 : AI_BURST_MS;
+  const aiReady = () => now - (conv.lastAiAt || 0) >= burstMs;
+  let burst = false;
 
   // Durasi bot habis: sesi baru. Hanya menghitung ulang durasi dan penanyaan referensi;
   // TIDAK memicu pembuka ulang (pembuka: nomor baru atau salam).
@@ -153,7 +163,7 @@ export function plan(conv, msg, S, now = Date.now(), ctx = null) {
   // Media: bukan jawaban data; hanya caption yang dipertimbangkan untuk AI. Pertanyaan referensi tidak ditanyakan.
   if (isMedia) {
     if (wantsAi) {
-      if (cooled()) addAi();
+      if (aiReady()) addAi(); else burst = true; // AI menjawab tiap pertanyaan; pesan beruntun < AI_BURST_MS dijawab sekali
     } else if (!opening && S.fallbackMessage && cooled()) add('fallback', S.fallbackMessage);
     out.attention = { reason: 'media' };
     return out;
@@ -169,7 +179,17 @@ export function plan(conv, msg, S, now = Date.now(), ctx = null) {
   let answered = false, skippedNow = false;
   // Angka tepat setelah menu pembuka adalah pilihan menu, bukan jawaban referensi.
   const menuNumber = menuReply && /^\d{1,2}[.)]?$/.test(content.trim());
-  if (conv.pending === REF_ID && !greetingOnly && !isQuestion(content) && !menuNumber) {
+  // Pilihan tombol/daftar: jawaban referensi hanya bila pilihannya milik pertanyaan referensi.
+  const choiceKey = ctx?.choiceKey || '';
+  const refChoice = choiceKey === 'question';
+  // Pilihan "Lainnya" di daftar referensi: tanya sumbernya; jawaban ketikan berikutnya yang dicatat.
+  if (conv.pending === REF_ID && refChoice && /^lain/i.test(content.trim())) {
+    add('reask', 'Boleh disebutkan dari mana, Kak?', REF_ID);
+    return out;
+  }
+  // Kalimat booking ("saya mau terapi besok") bukan jawaban referensi: formulir Agen CRM yang mengambil alih.
+  const bookingMsg = !!(S.crmAgent?.enabled && bookingIntent(content, S.crmAgent.bookingTriggers ?? BOOKING_TRIGGERS));
+  if (conv.pending === REF_ID && !bookingMsg && (refChoice || (!choiceKey && !greetingOnly && !isQuestion(content) && !menuNumber))) {
     if (isSkip(content)) {
       conv.skipped = conv.skipped || [];
       if (!conv.skipped.includes(REF_ID)) conv.skipped.push(REF_ID);
@@ -192,7 +212,7 @@ export function plan(conv, msg, S, now = Date.now(), ctx = null) {
   // Jawaban data wajib tidak memicu AI atau fallback.
   if (!answered && !skippedNow) {
     if (wantsAi) {
-      if (cooled()) addAi();
+      if (aiReady()) addAi(); else burst = true; // AI menjawab tiap pertanyaan; pesan beruntun < AI_BURST_MS dijawab sekali
     } else if (!opening && S.fallbackMessage && cooled()) add('fallback', S.fallbackMessage);
   }
 
@@ -205,7 +225,7 @@ export function plan(conv, msg, S, now = Date.now(), ctx = null) {
     add('question', refField.question, refField.id);
   }
 
-  if (!out.replies.length && !opening) out.attention = { reason: 'no_reply' };
+  if (!out.replies.length && !opening && !burst) out.attention = { reason: 'no_reply' };
   return out;
 }
 

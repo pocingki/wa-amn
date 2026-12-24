@@ -42,6 +42,8 @@ export function poll(fn, ms, { immediate = true } = {}) {
    Ikon SVG inline (CSP: tanpa CDN / font ikon)
    ==================================================================== */
 const P = {
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   check2: '<path d="M2 12.5l4.5 4.5L15 8.5"/><path d="M10.5 15.5l1.5 1.5L22 7.5"/>',

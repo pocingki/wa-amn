@@ -61,6 +61,8 @@ Titik status di kanan atas menunjukkan sambungan WhatsApp: hijau = tersambung; a
 ## 3c. S&K, pesan DP, dan konfirmasi jadwal
 
 Diatur di **Pengaturan → Agen CRM**:
+- **Kapan formulir booking dikirim**: begitu customer menyatakan mau terapi/booking (mis. "mau booking", "saya mau terapi besok", "pengen coba terapi", "bisa terapi hari Minggu?"), atau saat lead sudah Hot. Daftarnya diatur di **Kata pemicu formulir booking** (satu frasa per baris). Frasa dua kata boleh disisipi kata lain ("mau terapi" juga cocok dengan "mau coba terapi"). Tidak memicu bila didahului penyangkal ("belum mau terapi", "ga jadi booking") atau berupa "mau tanya …". Bila pesannya juga berisi pertanyaan, AI menjawab dulu lalu formulir menyusul. Kosongkan daftar = formulir hanya untuk lead Hot.
+- **Saat admin memegang chat**: bot tetap diam. Bila customer menulis kalimat booking, chat diberi tanda **Perlu perhatian: Customer mau booking**. Di atas chat ada tombol **Kirim formulir booking**: bot mengirim formulir, lalu S&K dan info DP seperti biasa; setelah customer setuju S&K, chat kembali ke admin. Admin juga boleh mengurus booking secara manual. Tombol yang sama ada di Bot Tester saat mode admin disimulasikan.
 - **Syarat & Ketentuan (wajib)**: teks pendek (maks 700 karakter), tampil di bawah ringkasan booking. Tidak bisa dimatikan dan tidak bisa dikosongkan setelah diisi. Setiap perubahan menjadi versi baru; versi dan teks yang disetujui tersimpan di lead per booking. Bila belum diisi, bot langsung mengalihkan booking ke admin.
 - **Pembayaran DP**: pesan setelah customer setuju S&K (nominal, rekening, QRIS).
 - **Konfirmasi jadwal + penilaian lewat chat**: pesan yang dikirim Acesio saat jadwal dibuat. Placeholder: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}`. Jangan sebut nama terapis.
@@ -69,6 +71,25 @@ Diatur di **Pengaturan → Agen CRM**:
   - Penilaian berlaku 24 jam. Bila customer malah bertanya hal lain, penilaian ditutup dan bot menjawab seperti biasa. Bila admin sedang menangani chat, nilai dicatat tanpa pertanyaan lanjutan.
 
 Tombol S&K memakai pesan interaktif Watzap (gratis dalam 24 jam). Bila gagal terkirim, bot mengirim teks biasa dan customer cukup membalas SETUJU.
+
+## 3c-1. Tombol, daftar pilihan, dan bubble tambahan
+
+Setiap teks template di halaman **Pesan** (pembuka, pertanyaan referensi, pesan setelah data terkumpul,
+serah-terima ke admin, respons default) dan **Pengaturan > Agen CRM** (pengantar formulir, S&K, info DP,
+konfirmasi jadwal, pertanyaan kritik, ucapan terima kasih) bisa diberi:
+
+- **Pilihan** untuk bubble 1: *Tanpa*, *Tombol* (maks. 3, judul maks. 20 karakter), atau *Daftar*
+  (maks. 10, judul maks. 24 karakter, plus teks tombol daftar maks. 20 karakter). Batas dari WhatsApp.
+- **Bubble tambahan** (maks. 5): tambah, hapus, naik/turun. Dikirim berurutan setelah bubble 1, variabel
+  ({nama} dll.) tetap berlaku. Setiap bubble tambahan juga bisa diberi pilihan.
+- **Pratinjau di WhatsApp** di bawah editor menunjukkan hasilnya dengan contoh nama.
+
+Pilihan yang ditekan customer dibaca bot seperti pesan yang diketik (kata kunci, AI, Status Lead).
+"Tanya admin" / "Bicara dengan admin" langsung mengalihkan ke admin. Di daftar sumber referensi, pilihan
+yang diawali "Lain" membuat bot bertanya "Boleh disebutkan dari mana, Kak?". Bila tombol/daftar gagal
+terkirim (atau koneksi Convia), pesan dikirim sebagai teks bernomor dan balasan angka dipetakan ke pilihan.
+Tombol S&K (Saya Setuju / Ubah Data) dan daftar nilai 1-5 dikunci sistem; bubble tambahan tetap bisa ditambah.
+Semua pesan ini balasan dalam 24 jam setelah customer chat, jadi gratis (bukan template berbayar).
 
 ## 3d. Template WhatsApp (pengingat H-1)
 

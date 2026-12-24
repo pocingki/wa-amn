@@ -36,7 +36,7 @@ Nama model tidak divalidasi terhadap daftar tetap: salah ketik baru ketahuan saa
 
 ## Kuota
 
-- **Kuota bulanan** (`monthlyQuota`) dan **batas harian per customer** (`perCustomerDailyLimit`) adalah batas **internal** di WA-AMN. Bulan dan hari mengikuti zona waktu pengaturan (bawaan Asia/Jakarta).
+- **Kuota bulanan** (`monthlyQuota`) adalah batas **internal** di WA-AMN; tidak ada batas per customer. Bulan dan hari mengikuti zona waktu pengaturan (bawaan Asia/Jakarta).
 - Alur: tahan slot (reserve) → panggil penyedia → sukses: commit, gagal: lepas. Penahanan atomik, jadi banyak customer bersamaan tidak melewati batas (diuji).
 - Kuota habis: customer menerima `quotaExhaustedMessage` dan percakapan ditandai perlu perhatian `ai_quota`.
 - Galat penyedia (kunci salah, rate limit, timeout, server error, jawaban kosong): customer menerima `errorMessage` (atau pesan fallback bila kosong), ditandai `ai_error`, kuota tidak terpakai.

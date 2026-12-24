@@ -62,7 +62,7 @@ export async function readAmount(mediaId, { chat, getSettings, getKey, getMedia 
       provider: ai.provider, apiKey: key, baseUrl: ai.baseUrl, model: ai.model, timeoutMs: ai.timeoutMs,
       system: 'Kamu membaca bukti transfer untuk pencatatan internal klinik. Jangan mengarang angka.',
       messages: [{ role: 'user', content: PROMPT, images: [{ mime: media.mime, data }] }],
-      maxTokens: 120,
+      maxTokens: 2048, // model yang berpikir dulu menghitung token berpikir sebagai keluaran; jawaban tetap satu angka
     });
     const amount = parseAmount(res?.text);
     return amount ? { amount, note: '' } : { amount: null, note: 'AI tidak menemukan nominal pada gambar; isi nominal manual.' };

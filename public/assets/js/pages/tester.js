@@ -221,6 +221,7 @@ function renderActions() {
     : `<button type="button" disabled title="Belum ada transaksi terbuka (kirim pesan seperti 'mau booking' atau 'sudah dp' dulu)" class="${BTN_LIGHT} opacity-50 cursor-not-allowed">Transaksi selesai (belum ada)</button>`;
   $('#t-actions').innerHTML = txBtn + `<button type="button" data-t="reset" class="${BTN_LIGHT}">Reset nomor ini</button>
     <button type="button" data-t="mode" class="${BTN_LIGHT}">${st.mode === 'bot' ? 'Simulasikan take over admin' : 'Kembalikan ke bot'}</button>
+    ${st.mode === 'admin' ? `<button type="button" data-t="booking-form" class="${BTN_LIGHT}" title="Sama dengan tombol di halaman Percakapan">Kirim formulir booking</button>` : ''}
     <span class="text-xs text-gray-600 self-center ml-2">Majukan waktu:</span>
     <button type="button" data-h="1" class="${BTN_LIGHT}">+1 jam</button><button type="button" data-h="24" class="${BTN_LIGHT}">+1 hari</button><button type="button" data-h="168" class="${BTN_LIGHT}">+7 hari</button>`;
 }
@@ -299,6 +300,15 @@ async function onAction(e) {
       st = r.status; stAt = Date.now();
       chip(st.mode === 'admin' ? `${S.adminName} mengambil alih percakapan` : 'Percakapan dikembalikan ke bot');
       await resync(phone, { ...before, status: st });
+      return;
+    } else if (b.dataset.t === 'booking-form') {
+      const before = snapshot();
+      const p = phone;
+      const r = await send('/api/tester/booking-form', { phone: p });
+      if (gone || p !== phone) return;
+      setView(r);
+      chip('Admin menekan "Kirim formulir booking": bot menangani formulir, S&K, dan info DP');
+      await resync(p, before);
       return;
     } else if (b.dataset.t === 'schedule') {
       const before = snapshot();

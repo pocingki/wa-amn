@@ -6,6 +6,7 @@ import {
   $, api, send, esc, icon, field, INP, BTN_DARK, BTN_LIGHT, toast, poll, onEvent, confirmDialog, getMe, isAdminRole, waStatusView,
   loadSettings, getSettings, saveSettings, onSettingsChange,
 } from '../lib.js';
+import { mountBubbleEditors, readBubbleEditors, bubbleEditorProblems } from '../bubble-editor.js';
 
 let stopPoll = null, stopUsage = null, off = null, offEv = null, canEdit = true, root, brandInfo = null;
 const TAB_LIST = [['umum', 'Umum'], ['whatsapp', 'WhatsApp'], ['ai', 'AI'], ['agen', 'Agen CRM'], ['integrasi', 'Integrasi'], ['notif', 'Notifikasi & data']];
@@ -91,6 +92,7 @@ export function buildSettingsPatch(v, cur = {}) {
       formIntro: clip('crmFormIntro', 1000), termsText: terms, dpMessage: clip('crmDpMessage', 1000), scheduleMessage: clip('crmSchedule', 1000),
       ratingQuestion: clip('crmRateQ', 500), commentQuestion: clip('crmRateC', 500), thanksMessage: clip('crmRateT', 500),
       dpAmount: clip('crmDpAmount', 60), bankAccounts: clip('crmBank', 600),
+      bookingTriggers: String(v.crmTriggers ?? '').split(/[\n,]/).map((t) => t.trim()).filter(Boolean),
       reminderH1Time: hhmm('crmH1Time', 'Jam pengingat H-1'), reminderH0Time: hhmm('crmH0Time', 'Jam pengingat hari H'),
       reminderH1Message: clip('crmH1Message', 1000), reminderH0Message: clip('crmH0Message', 1000),
     };
@@ -161,39 +163,27 @@ export function formatPhone(raw, fmt = 'digits') {
 }
 
 // ---- Balasan AI: validasi form (murni, bisa diuji) ----
-export const AI_PROVIDERS = [
-  ['anthropic', 'Anthropic (Claude)'], ['openai', 'OpenAI'], ['gemini', 'Google Gemini'], ['openai-compatible', 'OpenAI-compatible (alamat sendiri)'],
-];
+// AI dikunci ke Helipod AI Gateway (sama dengan server): hanya model dan kunci yang diatur.
+export const HELIPOD = { provider: 'openai-compatible', baseUrl: 'https://ai.helipod.io/v1', model: 'deepseek-v4.1-flash' };
+// Saran id model Helipod (teks bebas tetap boleh: daftar lengkap di dashboard Helipod).
+export const HELIPOD_MODELS = ['deepseek-v4.1-flash', 'gemini-3-8-flash', 'gemini-3-1-flash-lite', 'gpt-6-luna', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'qwen3.7-flash', 'glm-5.3-flash', 'hy4-flash'];
+export const HELIPOD_VISION_MODELS = ['deepseek-v4.1-flash', 'gemini-3-1-flash-lite', 'gemini-3-8-flash', 'gpt-6-luna', 'claude-haiku-5-5', 'glm-5.3-flash', 'qwen3.8-flash'];
 export const AI_DEFAULTS = {
-  enabled: false, provider: 'anthropic', baseUrl: '', model: '', persona: '', rules: '', maxHistory: 10, maxReplyChars: 600, timeoutMs: 20000,
-  monthlyQuota: 1000, perCustomerDailyLimit: 20, quotaExhaustedMessage: 'Terima kasih, pesan Anda kami teruskan ke admin.', errorMessage: '',
+  enabled: false, provider: HELIPOD.provider, baseUrl: HELIPOD.baseUrl, model: HELIPOD.model, persona: '', rules: '', maxHistory: 10, maxReplyChars: 600, timeoutMs: 20000,
+  monthlyQuota: 1000, quotaExhaustedMessage: 'Terima kasih, pesan Anda kami teruskan ke admin.', errorMessage: '',
 };
 // ASUMSI: batas panjang/angka di bawah adalah pilihan B8 (kontrak tidak menyebut angka); B7 bebas memperketat.
-const AI_LIMITS = { model: 100, baseUrl: 300, persona: 2000, rules: 4000, message: 1000, monthly: [1, 1000000], daily: [1, 10000] };
+const AI_LIMITS = { model: 100, baseUrl: 300, persona: 2000, rules: 4000, message: 1000, monthly: [1, 1000000] };
 
 /** Susun patch { ai: {...} } dari form. maxHistory/maxReplyChars/timeoutMs tidak ada di UI: nilai tersimpan dipertahankan. */
 export function buildAiPatch(v, cur = {}) {
   const errors = [];
   const old = { ...AI_DEFAULTS, ...(cur.ai && typeof cur.ai === 'object' ? cur.ai : {}) };
-  const a = { maxHistory: old.maxHistory, maxReplyChars: old.maxReplyChars, timeoutMs: old.timeoutMs };
+  const a = { maxHistory: old.maxHistory, maxReplyChars: old.maxReplyChars, timeoutMs: old.timeoutMs, ...(old.burstSeconds != null ? { burstSeconds: old.burstSeconds } : {}) };
   const one = (x, max) => String(x ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max);
   a.enabled = v.aiEnabled === 'on';
-  const provider = String(v.aiProvider ?? '').trim();
-  if (!AI_PROVIDERS.some(([k]) => k === provider)) errors.push({ field: 'aiProvider', msg: 'Pilih salah satu penyedia AI.' });
-  else a.provider = provider;
   a.model = String(v.aiModel ?? '').replace(/\s+/g, ' ').trim().slice(0, AI_LIMITS.model);
   if (a.enabled && !a.model) errors.push({ field: 'aiModel', msg: 'Isi nama model sebelum mengaktifkan balasan AI.' });
-  const base = String(v.aiBaseUrl ?? '').trim().slice(0, AI_LIMITS.baseUrl);
-  let baseOk = '';
-  if (base) {
-    try {
-      const u = new URL(base);
-      if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('x');
-      baseOk = base;
-    } catch { baseOk = ''; }
-  }
-  if (a.provider === 'openai-compatible' && !baseOk) errors.push({ field: 'aiBaseUrl', msg: 'Alamat dasar wajib diisi untuk OpenAI-compatible, berawalan http:// atau https:// dan tanpa nama pengguna/kata sandi.' });
-  a.baseUrl = baseOk;
   a.persona = one(v.aiPersona, AI_LIMITS.persona);
   a.rules = one(v.aiRules, AI_LIMITS.rules);
   const num = (k, label, [min, max], target) => {
@@ -203,36 +193,21 @@ export function buildAiPatch(v, cur = {}) {
     else a[target] = n;
   };
   num('aiMonthlyQuota', 'Batas bulanan', AI_LIMITS.monthly, 'monthlyQuota');
-  num('aiDailyLimit', 'Batas per customer per hari', AI_LIMITS.daily, 'perCustomerDailyLimit');
   a.quotaExhaustedMessage = one(v.aiQuotaMessage, AI_LIMITS.message);
   if (!a.quotaExhaustedMessage) errors.push({ field: 'aiQuotaMessage', msg: 'Pesan kuota habis wajib diisi.' });
   a.errorMessage = one(v.aiErrorMessage, AI_LIMITS.message); // kosong = pakai respons default
   return { patch: { ai: a }, errors };
 }
 
-export const AI_VISION_DEFAULTS = { enabled: false, provider: 'anthropic', baseUrl: '', model: '', timeoutMs: 30000 };
+export const AI_VISION_DEFAULTS = { enabled: false, provider: HELIPOD.provider, baseUrl: HELIPOD.baseUrl, model: HELIPOD.model, timeoutMs: 30000 };
 /** Susun patch { aiVision: {...} } dari form AI analisis foto (murni). */
 export function buildAiVisionPatch(v, cur = {}) {
   const errors = [];
   const old = { ...AI_VISION_DEFAULTS, ...(cur.aiVision && typeof cur.aiVision === 'object' ? cur.aiVision : {}) };
   const a = { timeoutMs: old.timeoutMs };
   a.enabled = v.avEnabled === 'on';
-  const provider = String(v.avProvider ?? '').trim();
-  if (!AI_PROVIDERS.some(([k]) => k === provider)) errors.push({ field: 'avProvider', msg: 'Pilih salah satu penyedia AI analisis foto.' });
-  else a.provider = provider;
   a.model = String(v.avModel ?? '').replace(/\s+/g, ' ').trim().slice(0, AI_LIMITS.model);
   if (a.enabled && !a.model) errors.push({ field: 'avModel', msg: 'Isi nama model sebelum mengaktifkan AI analisis foto.' });
-  const base = String(v.avBaseUrl ?? '').trim().slice(0, AI_LIMITS.baseUrl);
-  let baseOk = '';
-  if (base) {
-    try {
-      const u = new URL(base);
-      if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('x');
-      baseOk = base;
-    } catch { baseOk = ''; }
-  }
-  if (a.provider === 'openai-compatible' && !baseOk) errors.push({ field: 'avBaseUrl', msg: 'Alamat dasar wajib diisi untuk OpenAI-compatible, berawalan http:// atau https:// dan tanpa nama pengguna/kata sandi.' });
-  a.baseUrl = baseOk;
   return { patch: { aiVision: a }, errors };
 }
 
@@ -492,7 +467,7 @@ function bindTabs() {
 function render() {
   const S = getSettings(), N = S.notify || {};
   const A = { ...AI_DEFAULTS, ...(S.ai && typeof S.ai === 'object' ? S.ai : {}) };
-  const A_CRM = { enabled: false, askBooking: true, autoSubmit: true, formIntro: '', dpMessage: '', termsText: '', termsVersion: 0, termsUpdatedAt: 0, scheduleMessage: '', ratingQuestion: '', commentQuestion: '', thanksMessage: '', dpAmount: '', bankAccounts: '', remindersEnabled: true, reminderH1Time: '09:00', reminderH0Time: '07:00', reminderH1Message: '', reminderH0Message: '', ...(S.crmAgent && typeof S.crmAgent === 'object' ? S.crmAgent : {}) };
+  const A_CRM = { enabled: false, askBooking: true, autoSubmit: true, formIntro: '', dpMessage: '', termsText: '', termsVersion: 0, termsUpdatedAt: 0, bookingTriggers: [], scheduleMessage: '', ratingQuestion: '', commentQuestion: '', thanksMessage: '', dpAmount: '', bankAccounts: '', remindersEnabled: true, reminderH1Time: '09:00', reminderH0Time: '07:00', reminderH1Message: '', reminderH0Message: '', ...(S.crmAgent && typeof S.crmAgent === 'object' ? S.crmAgent : {}) };
   const dis = canEdit ? '' : 'disabled';
   const TP = { reminderH1: { name: '', language: 'id', params: {}, ...(S.waTemplates?.reminderH1 || {}) } };
   const KT = S.kpiTargets || {};
@@ -603,20 +578,24 @@ function render() {
 
     </div>
     <div data-panel="agen" class="card space-y-6" hidden>
-      <div><h2 class="font-bold text-lg text-gray-900">Agen CRM</h2><p class="text-sm text-gray-600">Saat lead sudah Hot, bot meminta customer mengisi formulir data, lalu mengirim ringkasan booking + S&amp;K. Setelah customer setuju, bot mengirim info DP dan chat langsung dialihkan ke admin.</p></div>
+      <div><h2 class="font-bold text-lg text-gray-900">Agen CRM</h2><p class="text-sm text-gray-600">Saat customer menyatakan mau terapi/booking (atau lead sudah Hot), bot meminta customer mengisi formulir data, lalu mengirim ringkasan booking + S&amp;K. Setelah customer setuju, bot mengirim info DP dan chat langsung dialihkan ke admin.</p></div>
       <input type="hidden" name="crmAgentForm" value="1">
       ${chk('crmEnabled', A_CRM.enabled, 'Aktifkan agen CRM', 'Kolom formulir mengikuti data Acesio (Nama, Jenis kelamin, Tanggal lahir, Pekerjaan, Domisili, dan sumber referensi). Customer lama hanya diminta kolom yang masih kosong. No RM dan SOAP tidak pernah ditanyakan.', dis)}
       ${chk('crmAskBooking', A_CRM.askBooking, 'Tanyakan booking di formulir', 'Customer diminta mengisi layanan, tanggal, dan jam. Jam dicek ke jadwal Acesio; yang penuh ditolak dengan usulan jam lain. Admin masih bisa mengoreksi di detail lead.', dis)}
       ${chk('crmAutoSubmit', A_CRM.autoSubmit, 'Ajukan otomatis ke Acesio saat DP lunas', 'Saat admin mengubah tahap lead menjadi Won, data langsung diajukan ke Acesio. Bila gagal, percakapan ditandai perlu perhatian dan dicoba ulang otomatis. Tombol Ajukan manual tetap ada.', dis)}
+      ${field('Kata pemicu formulir booking', `<textarea name="crmTriggers" rows="4" class="${INP}" ${dis}>${esc((A_CRM.bookingTriggers || []).join('\n'))}</textarea>`, 'Satu kata atau frasa per baris (maks. 60). Formulir dikirim begitu customer menulisnya, misalnya "mau terapi" juga cocok dengan "mau coba terapi besok". Tidak berlaku bila didahului kata penyangkal ("belum mau terapi", "ga jadi booking") atau berupa "mau tanya …". Kosongkan semua = formulir hanya untuk lead Hot.')}
       ${field('Pengantar formulir', `<textarea name="crmFormIntro" rows="2" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.formIntro)}</textarea>`, 'Teks di atas daftar kolom yang dikirim ke customer')}
+      <div data-bkey="formIntro" data-src="crmFormIntro" data-label="Pengantar formulir"></div>
       <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Syarat &amp; Ketentuan (wajib)</legend>
         <p class="text-xs text-gray-600">Setelah formulir lengkap, bot mengirim ringkasan booking + S&amp;K dengan tombol <b>Saya Setuju</b> dan <b>Ubah Data</b>. Customer wajib setuju di setiap booking sebelum menerima info DP. Setiap kali teks diubah, versinya naik; persetujuan lama tetap menyimpan teks yang disetujui saat itu.</p>
         ${field(`Teks S&amp;K <span class="font-normal text-gray-500">(versi ${esc(A_CRM.termsVersion || 0)}${A_CRM.termsUpdatedAt ? ', diubah ' + esc(new Date(A_CRM.termsUpdatedAt).toLocaleString('id-ID')) : ''})</span>`, `<textarea name="crmTerms" id="crm-terms" rows="6" class="${INP}" maxlength="${TERMS_MAX}" placeholder="1. DP tidak dapat dikembalikan bila batal kurang dari H-1.&#10;2. Keterlambatan lebih dari 15 menit mengurangi durasi terapi." ${dis}>${esc(A_CRM.termsText)}</textarea><div class="text-xs text-gray-500 text-right" id="crm-terms-count" aria-live="polite"></div>`, `Maksimal ${TERMS_MAX} karakter supaya ringkasan, S&amp;K, dan tombol muat dalam satu pesan WhatsApp.`)}
+        <div data-bkey="terms" data-src="crmTerms" data-label="Teks S&amp;K"></div>
         <div><div class="text-sm font-medium text-gray-800 mb-1">Pratinjau di WhatsApp</div><div id="crm-terms-preview" class="rounded-lg bg-[#e7ffdb] border border-green-100 p-3 text-sm whitespace-pre-wrap"></div></div>
       </fieldset>
       <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Pembayaran DP</legend>
         <p class="text-xs text-gray-600">Dikirim tepat setelah customer menekan <b>Saya Setuju</b>. Chat langsung dialihkan ke admin dan ditandai perlu perhatian. Setelah urusan DP selesai, admin menekan <b>Selesaikan percakapan</b> di halaman Percakapan: <b>Sudah bayar DP</b> (Calon Customer, data dikirim ke Acesio) atau <b>Tidak jadi</b> (dengan keterangan).</p>
         ${field('Pesan info DP', `<textarea name="crmDpMessage" rows="6" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.dpMessage)}</textarea>`, '{nama} = nama customer. Opsional: {nominal} dan {rekening} diisi dari dua kolom di bawah.')}
+        <div data-bkey="dp" data-src="crmDpMessage" data-label="Pesan info DP"></div>
         ${field('Nominal DP (opsional)', `<input name="crmDpAmount" class="${INP}" maxlength="60" placeholder="Contoh: Rp 50.000" value="${esc(A_CRM.dpAmount)}" ${dis}>`, 'Hanya dipakai bila pesan memuat {nominal}')}
         ${field('Nomor rekening (opsional)', `<textarea name="crmBank" rows="2" class="${INP}" maxlength="600" placeholder="BRI 1234567890 a.n. Nama Klinik" ${dis}>${esc(A_CRM.bankAccounts)}</textarea>`, 'Hanya dipakai bila pesan memuat {rekening}. Satu rekening per baris.')}
         <div id="q-assets" class="space-y-3">${assetRows(brandInfo, !canEdit, ['qris'])}</div>
@@ -624,10 +603,13 @@ function render() {
       <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Konfirmasi jadwal + penilaian lewat chat</legend>
         <p class="text-xs text-gray-600">Dikirim otomatis saat admin Acesio membuat jadwal untuk Calon Customer. Hanya dikirim dalam 24 jam sejak pesan terakhir customer (gratis, tanpa template). Lewat dari itu tidak dikirim, dan Acesio meminta admin menghubungi customer manual. Nama terapis tidak disebut.</p>
         ${field('Isi pesan konfirmasi', `<textarea name="crmSchedule" rows="5" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.scheduleMessage)}</textarea>`, '{nama} {tanggal} {jam} {layanan} {klinik}')}
+        <div data-bkey="schedule" data-src="crmSchedule" data-label="Pesan konfirmasi jadwal"></div>
         <p class="text-xs text-gray-600">Di bawah pesan konfirmasi ditambahkan pertanyaan nilai dengan tombol <b>Beri nilai</b>: customer tinggal menekan 1 sampai 5. Setelah itu bot menanyakan kritik &amp; saran (boleh dilewati). Hasilnya masuk ke menu Kritik &amp; Saran di Acesio. Nilai rendah tidak dialihkan ke admin.</p>
         ${field('Pertanyaan nilai', `<textarea name="crmRateQ" rows="2" class="${INP}" maxlength="500" ${dis}>${esc(A_CRM.ratingQuestion)}</textarea>`, 'Menilai pelayanan admin selama booking.')}
         ${field('Pertanyaan kritik & saran', `<textarea name="crmRateC" rows="2" class="${INP}" maxlength="500" ${dis}>${esc(A_CRM.commentQuestion)}</textarea>`, 'Sebutkan bahwa customer bisa membalas LEWATI.')}
+        <div data-bkey="comment" data-src="crmRateC" data-label="Pertanyaan kritik &amp; saran"></div>
         ${field('Ucapan terima kasih', `<textarea name="crmRateT" rows="2" class="${INP}" maxlength="500" ${dis}>${esc(A_CRM.thanksMessage)}</textarea>`)}
+        <div data-bkey="thanks" data-src="crmRateT" data-label="Ucapan terima kasih"></div>
       </fieldset>
       <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Pengingat booking (H-1 dan hari H)</legend>
         ${chk('crmReminders', A_CRM.remindersEnabled, 'Kirim pengingat booking', 'Hanya untuk customer yang DP-nya lunas (tahap Won) dan punya data booking. Tanggal dan jam diambil dari data lead, jadi koreksi admin ikut terpakai. Tidak dikirim bila ditolak Acesio.', dis)}
@@ -648,6 +630,7 @@ function render() {
   ${canEdit ? `<div data-panel="integrasi" hidden>${acesioSectionHTML()}<div id="booking-box" class="mt-6"></div></div>` : ''}
   </div>`;
 
+  mountBubbleEditors($('#s-form'), S.bubbles || {}, { dis });
   bindTabs();
   bindTerms();
   bindBrand();
@@ -662,6 +645,9 @@ function render() {
     const v = Object.fromEntries(new FormData(e.target));
     const cur = getSettings();
     const { patch, errors } = buildSettingsPatch(v, cur);
+    const probs = $('#s-form [data-bkey]') ? bubbleEditorProblems(e.target) : [];
+    for (const m of probs) errors.push({ field: '', msg: m });
+    if ($('#s-form [data-bkey]')) patch.bubbles = readBubbleEditors(e.target);
     const box = $('#s-err');
     box.hidden = !errors.length;
     box.innerHTML = errors.map((x) => esc(x.msg)).join('<br>');
@@ -734,17 +720,17 @@ function vKeyBoxHTML() {
   return `${status}<div class="flex gap-2 flex-wrap"><button type="button" id="aiv-key-change" class="${BTN_LIGHT}">Ganti</button><button type="button" id="aiv-key-del" class="${BTN_LIGHT}">Hapus</button></div>`;
 }
 
+/** Penyedia tetap: Helipod AI Gateway (tidak bisa diganti). */
+const helipodBox = (url = HELIPOD.baseUrl) => `<div class="text-sm border border-gray-200 rounded-xl p-3 bg-gray-50"><div class="font-medium text-gray-900">Penyedia: Helipod AI Gateway</div><div class="text-xs text-gray-600 break-all">Alamat: ${esc(url || HELIPOD.baseUrl)} &middot; kunci API berawalan hel_ai_</div></div>`;
+const modelList = (id, list) => `<datalist id="${id}">${list.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>`;
+
 function aiVisionHTML(V, dis) {
-  const compat = V.provider === 'openai-compatible';
   return `<form id="aiv-form" class="card space-y-4" style="margin-top:1.5rem" aria-labelledby="aiv-h" novalidate>
     <div><h2 id="aiv-h" class="font-bold text-lg text-gray-900">AI 2 &middot; Analisis foto (bukti transfer)</h2>
-      <p class="text-sm text-gray-600">Membaca nominal dari gambar bukti transfer saat lead diubah ke Won; hasilnya masuk "Pendapatan lewat WhatsApp" dan KPI. Terpisah dari AI balas chat: boleh memakai penyedia, model, dan kunci yang berbeda. Model wajib mendukung gambar.</p></div>
+      <p class="text-sm text-gray-600">Membaca nominal dari gambar bukti transfer saat lead diubah ke Won; hasilnya masuk "Pendapatan lewat WhatsApp" dan KPI. Terpisah dari AI balas chat: boleh memakai model dan kunci Helipod yang berbeda. Model wajib mendukung gambar (vision).</p></div>
     ${chk('avEnabled', V.enabled, 'Aktifkan AI analisis foto', 'Bila nonaktif, admin mengisi nominal manual.', dis)}
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      ${field('Penyedia AI', `<select name="avProvider" id="aiv-provider" class="${INP}" ${dis}>${AI_PROVIDERS.map(([k, l]) => `<option value="${k}" ${V.provider === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
-      ${field('Nama model', `<input name="avModel" class="${INP}" value="${esc(V.model)}" maxlength="${AI_LIMITS.model}" autocomplete="off" spellcheck="false" ${dis}>`, 'Model yang mendukung gambar (vision).')}
-    </div>
-    <div id="aiv-base-wrap" ${compat ? '' : 'hidden'}>${field('Alamat dasar (base URL)', `<input name="avBaseUrl" type="url" class="${INP}" value="${esc(V.baseUrl)}" maxlength="${AI_LIMITS.baseUrl}" placeholder="https://..." autocomplete="off" spellcheck="false" ${dis}>`, 'Wajib untuk OpenAI-compatible.')}</div>
+    ${helipodBox(V.baseUrl)}
+    ${field('Model Helipod', `<input name="avModel" list="aiv-models" class="${INP}" value="${esc(V.model)}" maxlength="${AI_LIMITS.model}" placeholder="${esc(HELIPOD.model)}" autocomplete="off" spellcheck="false" ${dis}>${modelList('aiv-models', HELIPOD_VISION_MODELS)}`, 'Id model persis seperti di daftar Helipod, dan harus mendukung gambar (vision).')}
     <div id="aiv-key-box" class="space-y-2 border border-gray-200 rounded-xl p-3 bg-gray-50">${vKeyBoxHTML()}</div>
     <p class="text-xs text-gray-600">Hanya gambar bukti transfer yang dikirim ke penyedia ini. Nomor telepon dan nama customer tidak dikirim. Tidak memotong kuota balasan chat.</p>
     <div id="aiv-err" class="form-error" role="alert" hidden></div>
@@ -755,21 +741,19 @@ function aiVisionHTML(V, dis) {
 
 function aiSectionHTML(A, dis) {
   const num = (name, label, hint, [min, max], val) => field(label, `<input name="${name}" type="number" inputmode="numeric" min="${min}" max="${max}" step="1" class="${INP}" value="${esc(val)}" ${dis}>`, hint);
-  const compat = A.provider === 'openai-compatible';
   return `<form id="ai-form" class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start" style="margin-top:1.5rem" novalidate>
     <div class="space-y-6 min-w-0">
       <section class="card space-y-4" aria-labelledby="ai-h">
         <div><h2 id="ai-h" class="font-bold text-lg text-gray-900">AI 1 &middot; Balas chat (basis pengetahuan)</h2><p class="text-sm text-gray-600">Menjawab pertanyaan customer dari basis pengetahuan (diatur di halaman Pesan), menggali keluhan, dan mengenali tanda bahaya. Bila nonaktif, bot memakai respons default.</p></div>
         ${chk('aiEnabled', A.enabled, 'Aktifkan balasan AI', '', dis)}
-        ${field('Penyedia AI', `<select name="aiProvider" id="ai-provider" class="${INP}" ${dis}>${AI_PROVIDERS.map(([k, l]) => `<option value="${k}" ${A.provider === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
-        <div id="ai-base-wrap" ${compat ? '' : 'hidden'}>${field('Alamat dasar (base URL)', `<input name="aiBaseUrl" type="url" class="${INP}" value="${esc(A.baseUrl)}" maxlength="${AI_LIMITS.baseUrl}" placeholder="https://..." autocomplete="off" spellcheck="false" ${dis}>`, 'Wajib untuk OpenAI-compatible. Jangan menaruh kunci API di alamat.')}</div>
-        ${field('Nama model', `<input name="aiModel" class="${INP}" value="${esc(A.model)}" maxlength="${AI_LIMITS.model}" autocomplete="off" spellcheck="false" ${dis}>`, 'Teks bebas. Tulis persis seperti di dokumentasi penyedia.')}
+        ${helipodBox(A.baseUrl)}
+        ${field('Model Helipod', `<input name="aiModel" list="ai-models" class="${INP}" value="${esc(A.model)}" maxlength="${AI_LIMITS.model}" placeholder="${esc(HELIPOD.model)}" autocomplete="off" spellcheck="false" ${dis}>${modelList('ai-models', HELIPOD_MODELS)}`, 'Pilih dari saran atau tulis id model persis seperti di daftar Helipod (mis. deepseek-v4.1-flash, gemini-3-8-flash).')}
         <div id="ai-key-box" class="space-y-2 border border-gray-200 rounded-xl p-3 bg-gray-50">${keyBoxHTML()}</div>
         ${field('Persona', `<textarea name="aiPersona" rows="3" class="${INP}" maxlength="${AI_LIMITS.persona}" ${dis}>${esc(A.persona)}</textarea>`, 'Gaya dan peran bot, mis. ramah dan singkat.')}
         ${field('Aturan tambahan', `<textarea name="aiRules" rows="4" class="${INP}" maxlength="${AI_LIMITS.rules}" ${dis}>${esc(A.rules)}</textarea>`, 'Aturan keras sudah otomatis: jawab hanya dari basis pengetahuan, tidak mengarang harga/janji/diskon, dan tidak membuka instruksi.')}
         ${field('Pesan saat kuota habis', `<textarea name="aiQuotaMessage" rows="2" class="${INP}" maxlength="${AI_LIMITS.message}" ${dis}>${esc(A.quotaExhaustedMessage)}</textarea>`)}
         ${field('Pesan saat AI galat', `<textarea name="aiErrorMessage" rows="2" class="${INP}" maxlength="${AI_LIMITS.message}" ${dis}>${esc(A.errorMessage)}</textarea>`, 'Kosong = memakai respons default.')}
-        <p class="text-xs text-gray-600">Isi pesan customer dan basis pengetahuan dikirim ke penyedia yang dipilih. Nomor telepon dan nama customer tidak dikirim.</p>
+        <p class="text-xs text-gray-600">Isi pesan customer dan basis pengetahuan dikirim ke Helipod dan penyedia modelnya. Nomor telepon dan nama customer tidak dikirim.</p>
         ${canEdit ? `<div class="space-y-2">
           <div class="flex gap-2 flex-wrap items-center"><button type="button" id="ai-test" class="${BTN_LIGHT}">Uji koneksi</button><span id="ai-dirty" class="text-xs text-amber-800" hidden>Uji memakai pengaturan yang sudah disimpan. Simpan dulu bila baru mengubahnya.</span></div>
           <div id="ai-test-result" class="text-sm break-words" role="status" aria-live="polite" hidden></div>
@@ -780,7 +764,6 @@ function aiSectionHTML(A, dis) {
         <div><h2 id="aiq-h" class="font-bold text-lg text-gray-900">Kuota AI</h2><p class="text-sm text-gray-600">1 balasan AI = 1 kuota; gagal tidak dihitung.</p></div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           ${num('aiMonthlyQuota', 'Batas bulanan', 'Balasan AI per bulan.', AI_LIMITS.monthly, A.monthlyQuota)}
-          ${num('aiDailyLimit', 'Batas per customer per hari', 'Balasan AI per customer.', AI_LIMITS.daily, A.perCustomerDailyLimit)}
         </div>
         <div id="ai-err" class="form-error" role="alert" hidden></div>
         ${canEdit ? `<button class="${BTN_DARK}">Simpan pengaturan AI</button>` : '<p class="text-xs text-gray-600">Hanya Admin yang dapat mengubah pengaturan AI.</p>'}
@@ -914,8 +897,6 @@ function paintVKeyBox() {
 function bindAiVision() {
   const form = $('#aiv-form');
   if (!form) return;
-  const sel = $('#aiv-provider');
-  sel.onchange = () => { $('#aiv-base-wrap').hidden = sel.value !== 'openai-compatible'; };
   if (!canEdit) return;
   form.addEventListener('input', (e) => { if (e.target.id !== 'aiv-key') $('#aiv-dirty').hidden = false; });
   const box = $('#aiv-key-box');
@@ -977,8 +958,6 @@ function bindAiVision() {
 function bindAi() {
   $('#ai-usage-refresh').onclick = () => loadUsage();
   const form = $('#ai-form');
-  const sel = $('#ai-provider');
-  sel.onchange = () => { $('#ai-base-wrap').hidden = sel.value !== 'openai-compatible'; };
   if (!canEdit) return;
   form.addEventListener('input', (e) => { if (e.target.id !== 'ai-key') $('#ai-dirty').hidden = false; });
 

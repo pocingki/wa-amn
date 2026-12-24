@@ -54,7 +54,7 @@ test('no_key: tanpa reserve dan chat', async () => {
   assert.equal(s.calls.reserve.length, 0); assert.equal(s.calls.chat.length, 0);
 });
 
-for (const why of ['monthly', 'customer_daily']) {
+for (const why of ['monthly']) {
   test(`kuota habis (${why}): chat tidak dipanggil, tidak ada refund`, async () => {
     const s = setup({ reserveImpl: () => ({ ok: false, reason: why }) });
     const r = await s.run();
@@ -200,7 +200,7 @@ test('prompt sistem memuat persona, aturan pengguna, aturan keras persis, dan ko
   assert.ok(!sys.includes(SECRET));
   assert.equal(s.calls.knowledge[0].opts.maxChars, 12000);
   assert.equal(s.calls.knowledge[0].entries.length, 1);
-  assert.ok(s.calls.chat[0].maxTokens >= 64);
+  assert.ok(s.calls.chat[0].maxTokens >= 4096, 'ruang token berpikir untuk model reasoning');
 });
 
 test('knowledge boleh berupa objek modul { buildContext }', async () => {

@@ -70,14 +70,14 @@ export function feedbackStep(conv, { text, kind = 'text', mode = 'bot', A, now =
       return { consumed: true, replies: [], submit: { ref: f.ref, bookingId: f.bookingId, rating, text: '' } };
     }
     conv.feedback = { ...f, stage: 'comment', rating, ratedAt: now };
-    return { consumed: true, replies: [T.commentQuestion] };
+    return { consumed: true, replies: [T.commentQuestion], tpl: 'comment' };
   }
   // stage comment
   const submit = { ref: f.ref, bookingId: f.bookingId, rating: f.rating, text: '' };
   conv.feedback = null;
   if (kind !== 'text' || !t || isQuestion(t)) return { consumed: false, submit }; // pesan baru: dijawab seperti biasa
   if (!isSkip(t)) submit.text = t.slice(0, TEXT_MAX);
-  return { consumed: true, replies: mode === 'bot' ? [T.thanksMessage] : [], submit };
+  return { consumed: true, replies: mode === 'bot' ? [T.thanksMessage] : [], submit, tpl: 'thanks' };
 }
 
 /** Catatan penilaian di lead (maks 20 terakhir), menunggu dikirim ke Acesio. */

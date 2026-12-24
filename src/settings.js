@@ -4,7 +4,8 @@
 import { randomBytes } from 'node:crypto';
 import { load, save } from './jsonfile.js';
 import { hasAiKey, hasVisionKey } from './ai-secret.js';
-import { AGENT_DEFAULTS, TERMS_MAX, OLD_SCHEDULE_DEFAULT } from './crm-agent.js';
+import { AGENT_DEFAULTS, TERMS_MAX, TRIGGERS_MAX, OLD_SCHEDULE_DEFAULT } from './crm-agent.js';
+import { cleanBubbles } from './bubbles.js';
 import { TEMPLATE_DEFAULTS, sanitizeTemplates } from './wa-templates.js';
 import { KPI_TARGET_DEFAULTS, sanitizeKpiTargets } from './kpi.js';
 import { normalizeHex, checkBase } from '../public/assets/js/brand-color.js';
@@ -14,12 +15,24 @@ const MASK = '••••';
 const HISTORY_MAX = 20;
 export const WA_PROVIDERS = ['watzap', 'convia'];
 export const AI_PROVIDERS = ['anthropic', 'openai', 'gemini', 'openai-compatible'];
+// AI dikunci ke Helipod AI Gateway (format OpenAI Chat Completions): penyedia & alamat tidak bisa diganti dari
+// dashboard atau API; yang diatur hanya model dan kunci (hel_ai_...). Lihat https://ai.helipod.io.
+export const HELIPOD = Object.freeze({ provider: 'openai-compatible', baseUrl: 'https://ai.helipod.io/v1', model: 'deepseek-v4.1-flash' });
+// HELIPOD_BASE_URL (.env server, bukan dashboard): hanya untuk uji otomatis/proxy internal. Bawaan alamat Helipod.
+export const helipodBase = () => String(process.env.HELIPOD_BASE_URL || '').trim().replace(/\/+$/, '') || HELIPOD.baseUrl;
+const lockHelipod = (a) => Object.assign(a, { provider: HELIPOD.provider, baseUrl: helipodBase() });
+/** Nama model dari penyedia langsung -> id Helipod (mis. gemini-3.8-flash -> gemini-3-8-flash). Kosong -> bawaan. */
+export function helipodModel(m) {
+  const t = oneLine(m, 100);
+  if (!t) return HELIPOD.model;
+  return /^(gemini|gpt|claude)-/i.test(t) ? t.replace(/(\d)\.(\d)/g, '$1-$2') : t;
+}
 export const PHONE_FORMATS = ['digits', 'international'];
 // Batas basis pengetahuan (kontrak [Setting]). "Total" dihitung dari judul + isi semua entri.
 export const KNOWLEDGE_LIMITS = { entries: 200, title: 120, content: 20000, total: 200000 };
 const GREETING_LIMITS = { words: 100, chars: 40 };
 // [min, maks] angka pengaturan AI; nilai di luar rentang dipotong ke batas terdekat.
-const AI_RANGES = { maxHistory: [0, 30], maxReplyChars: [50, 2000], timeoutMs: [3000, 120000], monthlyQuota: [0, 1000000], perCustomerDailyLimit: [0, 1000] };
+const AI_RANGES = { maxHistory: [0, 30], maxReplyChars: [50, 2000], timeoutMs: [3000, 120000], monthlyQuota: [0, 1000000], burstSeconds: [0, 300] };
 const GREETING_DEFAULT = [
   'halo', 'hallo', 'hai', 'hi', 'hello', 'hey', 'permisi', 'assalamualaikum', "assalamu'alaikum", 'salam',
   'selamat pagi', 'selamat siang', 'selamat sore', 'selamat malam', 'pagi', 'siang', 'sore', 'malam', 'p',
@@ -65,26 +78,29 @@ export const DEFAULTS = {
   // Balasan AI. Kunci API ada di ai-secret.js, bukan di sini.
   ai: {
     enabled: false,
-    provider: 'anthropic',
-    baseUrl: '',
-    model: '',
+    provider: HELIPOD.provider,
+    baseUrl: HELIPOD.baseUrl,
+    model: HELIPOD.model,
     persona: '',
     rules: '',
     maxHistory: 10,
     maxReplyChars: 600,
     timeoutMs: 20000,
     monthlyQuota: 1000,
-    perCustomerDailyLimit: 20,
+    // Pesan beruntun: dalam rentang ini AI menjawab sekali (isi pesan lain terbaca lewat riwayat). 0 = mati.
+    burstSeconds: 10,
     quotaExhaustedMessage: 'Terima kasih, pesan Anda kami teruskan ke admin.',
     errorMessage: '',
   },
   // AI analisis foto: membaca nominal bukti transfer saat lead Won. TERPISAH dari balasan chat (penyedia, model, kunci sendiri).
   // Kunci API ada di ai-secret.js (ai-vision-secret.json).
-  aiVision: { enabled: false, provider: 'anthropic', baseUrl: '', model: '', timeoutMs: 30000 },
+  aiVision: { enabled: false, provider: HELIPOD.provider, baseUrl: HELIPOD.baseUrl, model: HELIPOD.model, timeoutMs: 30000 },
   // Agen CRM: formulir data saat lead Hot + follow up DP (maks 2). Lihat src/crm-agent.js.
   crmAgent: structuredClone(AGENT_DEFAULTS),
   // Basis pengetahuan untuk AI: [{ id, title, content, enabled }] (batas di KNOWLEDGE_LIMITS).
   knowledge: [],
+  // Bubble template: pilihan (tombol/daftar) + bubble tambahan per template. Lihat src/bubbles.js.
+  bubbles: {},
   // Hanya satu butir: pertanyaan referensi. Field lama (nama, nomor, dll.) dimigrasikan keluar; data lead tidak dihapus.
   requiredFields: [
     { id: 'referensi', type: 'text', enabled: true, question: 'Boleh tahu, Kakak mengetahui kami dari mana?' },
@@ -172,18 +188,6 @@ function checkWebhook(v) {
 }
 
 // ---- pengaturan AI ----
-// URL dasar penyedia (opsional; kosong = alamat bawaan penyedia). Boleh alamat lokal (mis. model di laptop),
-// tetapi tanpa kredensial/parameter/fragmen supaya tidak ada rahasia terselip di pengaturan yang terlihat browser.
-function checkAiBaseUrl(v) {
-  const full = String(v ?? '').trim();
-  if (full === '') return '';
-  const bad = () => err('VALIDATION', 'URL dasar AI tidak valid: gunakan http(s) tanpa kredensial, parameter, atau fragmen (maks 300 karakter).');
-  if (full.length > 300) throw bad();
-  let u;
-  try { u = new URL(full); } catch { throw bad(); }
-  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname || u.username || u.password || u.search || u.hash) throw bad();
-  return full.replace(/\/+$/, '');
-}
 
 const oneLine = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -192,16 +196,9 @@ const oneLine = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, '
 function cleanAi(p, base, strict = true) {
   const a = { ...base };
   const src = p && typeof p === 'object' && !Array.isArray(p) ? p : {};
-  const fail = (e) => { if (strict) throw e; };
   if ('enabled' in src) a.enabled = !!src.enabled;
-  if ('provider' in src) {
-    if (typeof src.provider === 'string' && AI_PROVIDERS.includes(src.provider.trim())) a.provider = src.provider.trim();
-    else fail(err('VALIDATION', `Penyedia AI tidak valid: pilih ${AI_PROVIDERS.join(', ')}.`));
-  }
-  if ('baseUrl' in src) {
-    try { a.baseUrl = checkAiBaseUrl(src.baseUrl); } catch (e) { fail(e); }
-  }
-  if ('model' in src) a.model = oneLine(src.model, 100); // teks bebas: bukan daftar tetap
+  // provider/baseUrl dari masukan diabaikan: selalu Helipod (lockHelipod di akhir).
+  if ('model' in src) a.model = oneLine(src.model, 100); // teks bebas: id model Helipod
   if ('persona' in src) a.persona = str(src.persona, 2000);
   if ('rules' in src) a.rules = str(src.rules, 4000);
   for (const [k, [min, max]] of Object.entries(AI_RANGES)) {
@@ -209,33 +206,19 @@ function cleanAi(p, base, strict = true) {
   }
   if ('quotaExhaustedMessage' in src) a.quotaExhaustedMessage = str(src.quotaExhaustedMessage, 1000) || DEFAULTS.ai.quotaExhaustedMessage;
   if ('errorMessage' in src) a.errorMessage = str(src.errorMessage, 1000);
-  if (strict && a.enabled) {
-    if (!a.model) throw err('VALIDATION', 'Isi nama model sebelum mengaktifkan balasan AI.');
-    if (a.provider === 'openai-compatible' && !a.baseUrl) throw err('VALIDATION', "Penyedia 'openai-compatible' wajib mengisi URL dasar.");
-  }
-  return a;
+  if (strict && a.enabled && !a.model) throw err('VALIDATION', 'Isi nama model sebelum mengaktifkan balasan AI.');
+  return lockHelipod(a);
 }
 
 // AI analisis foto. Sama ketatnya dengan cleanAi, hanya field yang dikenal.
 function cleanAiVision(p, base, strict = true) {
   const a = { ...DEFAULTS.aiVision, ...(base && typeof base === 'object' ? base : {}) };
   const src = p && typeof p === 'object' && !Array.isArray(p) ? p : {};
-  const fail = (e) => { if (strict) throw e; };
   if ('enabled' in src) a.enabled = !!src.enabled;
-  if ('provider' in src) {
-    if (typeof src.provider === 'string' && AI_PROVIDERS.includes(src.provider.trim())) a.provider = src.provider.trim();
-    else fail(err('VALIDATION', `Penyedia AI analisis foto tidak valid: pilih ${AI_PROVIDERS.join(', ')}.`));
-  }
-  if ('baseUrl' in src) {
-    try { a.baseUrl = checkAiBaseUrl(src.baseUrl); } catch (e) { fail(e); }
-  }
-  if ('model' in src) a.model = oneLine(src.model, 100);
+  if ('model' in src) a.model = oneLine(src.model, 100); // id model Helipod yang mendukung gambar
   if ('timeoutMs' in src) a.timeoutMs = clampInt(src.timeoutMs, 3000, 120000, DEFAULTS.aiVision.timeoutMs);
-  if (strict && a.enabled) {
-    if (!a.model) throw err('VALIDATION', 'Isi nama model sebelum mengaktifkan AI analisis foto.');
-    if (a.provider === 'openai-compatible' && !a.baseUrl) throw err('VALIDATION', "AI analisis foto: penyedia 'openai-compatible' wajib mengisi URL dasar.");
-  }
-  return a;
+  if (strict && a.enabled && !a.model) throw err('VALIDATION', 'Isi nama model sebelum mengaktifkan AI analisis foto.');
+  return lockHelipod(a);
 }
 
 const fmtNum = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -321,6 +304,11 @@ function cleanAgent(p, base, load = false) {
     if (t && t !== String(b.termsText || '').trim()) { o.termsText = t; o.termsVersion = (Number(b.termsVersion) || 0) + 1; o.termsUpdatedAt = Date.now(); }
   }
   for (const k of ['proofMessage', 'dpNotReceivedMessage', 'followUpDelaysMinutes', 'followUpMessages']) delete o[k]; // fitur lama (dihapus)
+  if ('bookingTriggers' in x) {
+    const list = (Array.isArray(x.bookingTriggers) ? x.bookingTriggers : String(x.bookingTriggers ?? '').split(/[\n,]/))
+      .map((t) => String(t ?? '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 40)).filter(Boolean);
+    o.bookingTriggers = [...new Set(list)].slice(0, TRIGGERS_MAX);
+  } else if (!Array.isArray(o.bookingTriggers)) o.bookingTriggers = [...AGENT_DEFAULTS.bookingTriggers];
   if ('dpAmount' in x) o.dpAmount = str(x.dpAmount, 60);
   if ('bankAccounts' in x) o.bankAccounts = str(x.bankAccounts, 600);
   for (const k of ['reminderH1Time', 'reminderH0Time']) if (k in x) o[k] = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(x[k]).trim()) ? String(x[k]).trim() : AGENT_DEFAULTS[k];
@@ -387,6 +375,7 @@ function clean(p, base) {
     o.knowledge = cleanKnowledge(p.knowledge, true);
   }
   if (Array.isArray(p.requiredFields)) o.requiredFields = cleanRequired(p.requiredFields, base);
+  if ('bubbles' in p) o.bubbles = cleanBubbles(p.bubbles, base.bubbles, { strict: true });
   return o;
 }
 
@@ -453,10 +442,13 @@ function normalize(saved) {
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   s.kpiTargets = { ...KPI_TARGET_DEFAULTS, ...obj(saved.kpiTargets) };
   s.waTemplates = Object.fromEntries(Object.entries(TEMPLATE_DEFAULTS).map(([k, d]) => [k, { ...d, ...obj(obj(saved.waTemplates)[k]) }]));
-  s.ai = cleanAi(saved.ai, DEFAULTS.ai, false);
-  s.aiVision = cleanAiVision(saved.aiVision, DEFAULTS.aiVision, false);
+  // Pengaturan dari sebelum AI dikunci ke Helipod: nama model disesuaikan ke id Helipod.
+  const toHelipod = (x) => (x && typeof x === 'object' && x.baseUrl !== HELIPOD.baseUrl && x.baseUrl !== helipodBase() ? { ...x, model: helipodModel(x.model) } : x);
+  s.ai = cleanAi(toHelipod(saved.ai), DEFAULTS.ai, false);
+  s.aiVision = cleanAiVision(toHelipod(saved.aiVision), DEFAULTS.aiVision, false);
   s.crmAgent = cleanAgent(saved.crmAgent, DEFAULTS.crmAgent, true);
   s.knowledge = cleanKnowledge(saved.knowledge, false);
+  s.bubbles = cleanBubbles(saved.bubbles);
   s.greetingWords = Array.isArray(saved.greetingWords) ? cleanGreetingWords(saved.greetingWords) : [...DEFAULTS.greetingWords];
   s.phoneFormat = PHONE_FORMATS.includes(saved.phoneFormat) ? saved.phoneFormat : DEFAULTS.phoneFormat;
   s.requiredFields = cleanRequired(saved.requiredFields, DEFAULTS);

@@ -263,7 +263,7 @@ function errorHints(json) {
   return out.join(' | ');
 }
 
-const QUOTA_RE = /insufficient[_ ](quota|funds|credits?|balance)|billing[_ ]hard[_ ]limit|credit balance|exceeded your current quota|out of credits|payment required/;
+const QUOTA_RE = /insufficient[_ ](quota|funds|credits?|balance)|billing[_ ]hard[_ ]limit|credit balance|exceeded your current quota|out of credits|payment required|spend[_ ]limit/;
 const AUTH_RE = /api[_ ]key (is )?(not valid|invalid)|api_key_invalid|invalid[_ ]api[_ ]key/;
 
 function toError(res, now) {

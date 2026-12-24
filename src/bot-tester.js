@@ -6,9 +6,10 @@ import { randomBytes } from 'node:crypto';
 import * as convStore from './conversations.js';
 import * as settingsStore from './settings.js';
 import { classify, markTransactionDone } from './leads.js';
-import { processIncoming, makeRealAi } from './bot-pipeline.js';
+import { processIncoming, makeRealAi, startBookingForm } from './bot-pipeline.js';
 import { setMode, remainingMs, adminReturnMs } from './bot-plan.js';
-import { kindText, deliver } from './api/v1.js';
+import { kindText, deliver, scheduleExtras } from './api/v1.js';
+import { sendExtraParts, numberedText, rememberChoice } from './bubbles.js';
 import { agentCfg } from './crm-agent.js';
 import { feedbackTexts, startFeedback, RATING_ROWS, RATING_BUTTON } from './feedback-chat.js';
 import * as brandMod from './brand.js';
@@ -168,6 +169,13 @@ export function createTester(over = {}) {
      * Setara Acesio membuat jadwal untuk Calon Customer: pesan konfirmasi jadwal + daftar "Beri nilai" (1-5),
      * lewat jalur kirim yang sama dengan /api/v1/messages. Balasan customer berikutnya masuk alur penilaian.
      */
+    /** Setara tombol "Kirim formulir booking" di halaman Percakapan (chat sedang dipegang admin). */
+    async testerBookingForm(phone) {
+      const t = T(phone), c = t.convs.get(phone);
+      if (c.mode !== 'admin') throw Object.assign(new Error('Tombol ini untuk chat yang sedang dipegang admin'), { code: 'NOT_ADMIN' });
+      await startBookingForm(c, t.deps, { by: 'Admin (uji)' });
+      return this.testerView(phone);
+    },
     async testerScheduleConfirm(phone, { tanggal, jam = '10:00', layanan = '' } = {}) {
       const t = T(phone), S = settings.get(), conv = t.convs.get(phone);
       const day = tanggal || new Date(tnow(t) + 86400000 + 7 * 3600000).toISOString().slice(0, 10);
@@ -177,8 +185,19 @@ export function createTester(over = {}) {
       const r = await deliver({ jid: conv.jid, text, rate, send: t.deps.send, sendList: t.deps.sendList });
       const m = t.convs.addMessage(conv, 'bot', r.stored, tnow(t));
       Object.assign(m, { type: 'text', status: 'sent', waId: r.waId, replyKind: 'schedule_confirm', sender: 'app:acesio' }, r.via === 'list' ? { list: RATING_ROWS.map((x) => x.title), listButton: RATING_BUTTON } : {});
+      conv.choices = null;
       startFeedback(conv, { ref: 'uji' + seq, bookingId: t.lead?.bookingId, now: tnow(t) });
-      return { message: m, view: this.testerView(phone) };
+      const extra = [];
+      await sendExtraParts({
+        jid: conv.jid, parts: scheduleExtras({ nama, tanggal: day, jam, layanan }, S), send: t.deps.send, sendButtons: t.deps.sendButtons, sendList: t.deps.sendList,
+        store: (x, part) => {
+          const em = t.convs.addMessage(conv, 'bot', x ? x.stored : numberedText(part.text, part.choice), tnow(t));
+          Object.assign(em, { type: 'text', status: x ? 'sent' : 'failed', waId: x?.waId, replyKind: 'schedule_confirm_extra' }, x?.shown || {});
+          if (x && part.choice) rememberChoice(conv, part.choice, 'schedule', tnow(t));
+          extra.push(em);
+        },
+      });
+      return { message: m, extra, view: this.testerView(phone) };
     },
     async testerPhoneReply(phone, text) {
       const t = T(phone);
@@ -190,3 +209,4 @@ export function createTester(over = {}) {
 const def = createTester();
 export const { testerView, testerSend, testerReset, testerMode, testerAdvance, testerPhoneReply, testerTransactionDone } = def;
 export const testerScheduleConfirm = (...a) => def.testerScheduleConfirm(...a);
+export const testerBookingForm = (...a) => def.testerBookingForm(...a);

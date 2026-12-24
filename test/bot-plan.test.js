@@ -1,7 +1,7 @@
 // Uji rencana balasan (plan) dan fungsi murni bot-validate. Tanpa jaringan, tanpa DB, tanpa modul AI.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { plan, decide, fill, applyReplyEffect, adminReturnMs, wantsAdmin } from '../src/bot-plan.js';
+import { plan, decide, fill, applyReplyEffect, adminReturnMs, wantsAdmin, AI_BURST_MS } from '../src/bot-plan.js';
 import { normalizeText, normPhone, isSkip, isQuestion, isGreeting, isGreetingOnly, validateAnswer } from '../src/bot-validate.js';
 
 const NOW = 1_700_000_000_000;
@@ -33,7 +33,8 @@ test('nomor baru + pertanyaan teknis: pembuka -> AI -> pertanyaan referensi (sta
   assert.equal(p.replies[2].text, REF_Q); assert.equal(p.replies[2].fieldId, 'referensi');
   assert.equal(c.openingSent, false); assert.equal(c.pending, null); assert.equal(c.lastFallbackAt, undefined); assert.equal(c.refAsked, undefined);
   commitAll(p, c);
-  assert.equal(c.openingSent, true); assert.equal(c.pending, 'referensi'); assert.equal(c.refAsked, 1); assert.equal(c.lastFallbackAt, NOW);
+  assert.equal(c.openingSent, true); assert.equal(c.pending, 'referensi'); assert.equal(c.refAsked, 1); assert.equal(c.lastAiAt, NOW);
+  assert.equal(c.lastFallbackAt, undefined, 'jawaban AI tidak memicu jeda respons default');
   assert.equal(p.attention, null);
 });
 test('nomor baru + salam saja: pembuka + pertanyaan, tanpa AI', () => {
@@ -118,7 +119,8 @@ test('ulang maksimal 2 kali lalu berhenti (1 awal + 2 ulang = 3 penanyaan)', () 
   const c = C0(), S = S0({ fallbackCooldownMinutes: 0 });
   const seen = [];
   for (let i = 0; i < 5; i++) {
-    const p = plan(c, T('Berapa harganya?', { ts: NOW + i }), S, NOW + i, CTX());
+    const at = NOW + i * AI_BURST_MS; // di luar penahan pesan beruntun
+    const p = plan(c, T('Berapa harganya?', { ts: at }), S, at, CTX());
     commitAll(p, c);
     seen.push(kinds(p));
   }
@@ -212,23 +214,25 @@ test('AI nonaktif atau S.ai tidak ada -> perilaku lama tanpa intent: fallback be
   const n = plan(C0({ openingSent: false }), T('Berapa harganya?'), S0({ ai: undefined }), NOW, CTX({ isNewNumber: true }));
   assert.deepEqual(kinds(n), ['opening', 'question']);
 });
-test('cooldown: AI dan fallback berbagi satu cooldown; attention no_reply saat tertahan', () => {
+test('AI menjawab setiap pertanyaan; jeda respons default hanya untuk respons default', () => {
   const S = S0({ requiredFields: [] }), c = C0();
   const a = plan(c, T('Berapa harganya?'), S, NOW, CTX()); assert.deepEqual(kinds(a), ['ai']);
-  commitAll(a, c); assert.equal(c.lastFallbackAt, NOW);
+  commitAll(a, c); assert.equal(c.lastAiAt, NOW); assert.equal(c.lastFallbackAt, undefined);
+  // pertanyaan lanjutan 1 menit kemudian tetap dijawab AI (dulu tertahan 30 menit -> no_reply)
   const b = plan(c, T('Kalau yang 60 menit?', { ts: NOW + MIN }), S, NOW + MIN, CTX());
-  assert.equal(b.replies.length, 0); assert.deepEqual(b.attention, { reason: 'no_reply' });
-  assert.deepEqual(kinds(plan(c, T('Kalau yang 60 menit?', { ts: NOW + 31 * MIN }), S, NOW + 31 * MIN, CTX())), ['ai']);
-  // fallback lama setelah AI dimatikan memakai cooldown yang sama
+  assert.deepEqual(kinds(b), ['ai']); assert.equal(b.attention, null);
+  // respons default (AI mati) tetap memakai jedanya sendiri
   const off = S0({ requiredFields: [], ai: { enabled: false } }), d = C0({ lastFallbackAt: NOW });
   assert.equal(plan(d, T('asdf', { ts: NOW + MIN }), off, NOW + MIN, CTX()).replies.length, 0);
   assert.deepEqual(kinds(plan(d, T('asdf', { ts: NOW + 31 * MIN }), off, NOW + 31 * MIN, CTX())), ['fallback']);
 });
-test('pesan beruntun: hanya pesan pertama yang memicu AI (cooldown), pesan kedua menunggu', () => {
+test('pesan beruntun (< 10 detik): AI menjawab sekali, tanpa tanda perlu perhatian; setelahnya dijawab lagi', () => {
   const S = S0({ requiredFields: [] }), c = C0();
   const first = plan(c, T('Berapa harga?'), S, NOW, CTX()); commitAll(first, c);
   const second = plan(c, T('dan jadwalnya?', { ts: NOW + 1000 }), S, NOW + 1000, CTX());
   assert.deepEqual([kinds(first), kinds(second)], [['ai'], []]);
+  assert.equal(second.attention, null);
+  assert.deepEqual(kinds(plan(c, T('jadwal besok ada?', { ts: NOW + AI_BURST_MS }), S, NOW + AI_BURST_MS, CTX())), ['ai']);
 });
 test('teks kosong tidak memicu AI', () => {
   assert.deepEqual(kinds(plan(C0(), T('   '), S0({ requiredFields: [] }), NOW, CTX())), ['fallback']);
@@ -275,12 +279,12 @@ test('adminLastAt tanpa field: dihitung dari pesan admin terakhir', () => {
   const c = C0({ mode: 'admin', messages: [{ by: 'admin', ts: NOW - 30 * MIN }] });
   assert.equal(adminReturnMs(c, S, NOW), 30 * MIN);
 });
-test('applyReplyEffect: pembuka, pertanyaan (hitung), AI/fallback/quota (cooldown), penutup, serah terima', () => {
+test('applyReplyEffect: pembuka, pertanyaan (hitung), AI (penahan beruntun), fallback/quota (jeda), penutup, serah terima', () => {
   const c = C0();
   applyReplyEffect(c, 'opening', null, 1); assert.equal(c.openingSent, true);
   applyReplyEffect(c, 'question', 'referensi', 2); assert.equal(c.pending, 'referensi'); assert.equal(c.refAsked, 1);
   applyReplyEffect(c, 'question', 'referensi', 3); assert.equal(c.refAsked, 2);
-  applyReplyEffect(c, 'ai', null, 4); assert.equal(c.lastFallbackAt, 4);
+  applyReplyEffect(c, 'ai', null, 4); assert.equal(c.lastAiAt, 4); assert.equal(c.lastFallbackAt, undefined);
   applyReplyEffect(c, 'fallback', null, 5); assert.equal(c.lastFallbackAt, 5);
   applyReplyEffect(c, 'quota', null, 6); assert.equal(c.lastFallbackAt, 6);
   applyReplyEffect(c, 'completion', null, 7); assert.equal(c.completedAt, 7);

@@ -4,9 +4,9 @@ import * as leadStore from '../store.js';
 import * as bot from '../bot.js';
 import { emit } from '../events.js';
 
-const CONV = /^\/api\/conversations\/(\d+)(?:\/(read|mode|send|delete-messages|resend|attention\/clear|finish))?$/;
-const METHODS = { '': ['GET', 'DELETE'], read: ['POST'], mode: ['POST'], send: ['POST'], 'delete-messages': ['POST'], resend: ['POST'], 'attention/clear': ['POST'], finish: ['POST'] };
-const TESTER_ACTS = ['send', 'phone-reply', 'reset', 'mode', 'advance', 'transaction-done', 'schedule-confirm'];
+const CONV = /^\/api\/conversations\/(\d+)(?:\/(read|mode|send|delete-messages|resend|attention\/clear|finish|booking-form))?$/;
+const METHODS = { '': ['GET', 'DELETE'], read: ['POST'], mode: ['POST'], send: ['POST'], 'delete-messages': ['POST'], resend: ['POST'], 'attention/clear': ['POST'], finish: ['POST'], 'booking-form': ['POST'] };
+const TESTER_ACTS = ['send', 'phone-reply', 'reset', 'mode', 'advance', 'transaction-done', 'schedule-confirm', 'booking-form'];
 const KINDS = ['text', 'image', 'audio', 'video', 'sticker', 'document', 'location', 'contact'];
 const BAD_PHONE = 'Nomor uji tidak valid (8-15 digit)';
 
@@ -97,6 +97,16 @@ export async function handle(req, res, url, ctx) {
       if (r.status !== 200) return fail(r.status, r.body.error);
       return ok(r.body);
     }
+    if (act === 'booking-form') { // Kirim formulir booking: bot menangani formulir, S&K, info DP, lalu chat kembali ke admin
+      if (conv.mode !== 'admin') return fail(409, 'Tombol ini untuk chat yang sedang dipegang admin');
+      try {
+        const r = await bot.startBookingForm(conv, bot.makeRealDeps(await getSend(ctx)), { by: ctx.user?.name || 'Admin' });
+        ctx.audit('conversation.booking-form', { phone: conv.phone });
+        return ok(r);
+      } catch (e) {
+        return fail(e.code === 'SEND_FAILED' ? 502 : 409, e.message);
+      }
+    }
     if (act === 'resend') {
       if (!b.messageId) return fail(400, 'messageId wajib');
       try {
@@ -136,6 +146,9 @@ export async function handle(req, res, url, ctx) {
       } catch (e) {
         return e.code === 'NO_OPEN' ? fail(400, e.message) : fail(500, 'Terjadi kesalahan pada server');
       }
+    }
+    if (act === 'booking-form') {
+      try { return ok(await bot.testerBookingForm(phone)); } catch (e) { return fail(409, e.message); }
     }
     if (act === 'schedule-confirm') {
       const tanggal = /^\d{4}-\d{2}-\d{2}$/.test(b.tanggal || '') ? b.tanggal : undefined;

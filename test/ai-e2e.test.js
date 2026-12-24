@@ -238,7 +238,7 @@ function readAllFiles(dir) {
 
 /** Pengaturan AI standar untuk tes: penyedia palsu, cooldown dimatikan, batas longgar. */
 const aiOn = (extra = {}) => ({
-  ai: { enabled: true, provider: 'openai-compatible', baseUrl: ai.baseUrl, model: 'model-uji', timeoutMs: 3000, monthlyQuota: 1000, perCustomerDailyLimit: 50, errorMessage: '', ...extra },
+  ai: { enabled: true, provider: 'openai-compatible', baseUrl: ai.baseUrl, model: 'model-uji', timeoutMs: 3000, monthlyQuota: 1000, errorMessage: '', burstSeconds: 0, ...extra },
 });
 
 before(async () => {
@@ -259,6 +259,7 @@ before(async () => {
       ACESIO_BOT_KEY: ACESIO_KEY,
       DATA_KEY,
       AI_API_KEY: '',
+      HELIPOD_BASE_URL: ai.baseUrl, // AI dikunci ke Helipod; tes mengarahkan gateway ke penyedia palsu
     },
   });
   c = new Client(srv.base, { mode: 'basic' });
@@ -426,26 +427,16 @@ test('[MOCK] nama yang sudah ada tidak ditimpa pushName baru', async () => {
 });
 
 // ================================================================ 4. Kuota
-test('[MOCK] batas harian per customer: melebihi -> pesan kuota + attention ai_quota; customer lain tetap dilayani', async () => {
-  await setSettings(aiOn({ perCustomerDailyLimit: 1 }));
+test('[MOCK] tanpa batas per customer: satu customer tetap dijawab AI berkali-kali', async () => {
+  await setSettings(aiOn({ perCustomerDailyLimit: 1 })); // pengaturan lama diabaikan
   const a = newPhone();
   const h0 = aiHits();
-  await inbound(a, 'Berapa harga paket basic?');
-  assert.equal(aiHits(), h0 + 1);
-  await inbound(a, 'Dan paket pro berapa?');
-  assert.equal(aiHits(), h0 + 1, 'batas harian: tidak ada panggilan kedua');
-  const texts = wa.texts(a);
-  assert.ok(texts.includes('Terima kasih, pesan Anda kami teruskan ke admin.'), JSON.stringify(texts));
+  for (const t of ['Berapa harga paket basic?', 'Dan paket pro berapa?', 'Kalau paket premium?']) await inbound(a, t);
+  assert.equal(aiHits(), h0 + 3, 'setiap pertanyaan memanggil AI');
   const cv = await conv(a);
-  assert.equal(cv.attentionReason, 'ai_quota');
-  assert.equal(cv.needsAttention, true);
-  assert.ok(cv.messages.some((m) => m.by === 'bot' && m.replyKind === 'quota'));
-
-  const b = newPhone();
-  await inbound(b, 'Berapa harga paket basic?');
-  assert.equal(aiHits(), h0 + 2, 'customer lain tidak terpengaruh');
-  assert.ok(wa.texts(b).includes(AI_TEXT));
-  await setSettings(aiOn({ perCustomerDailyLimit: 50 }));
+  assert.notEqual(cv.attentionReason, 'ai_quota');
+  assert.equal(cv.messages.filter((m) => m.by === 'bot' && m.replyKind === 'ai').length, 3);
+  await setSettings(aiOn());
 });
 
 test('[MOCK] kuota bulanan habis -> pesan tetap (dapat diubah) + attention ai_quota, tanpa panggilan AI', async () => {
@@ -466,7 +457,7 @@ test('[MOCK] kuota bulanan habis -> pesan tetap (dapat diubah) + attention ai_qu
 test('[MOCK] banyak customer bersamaan tidak melewati kuota bulanan', async () => {
   const before0 = (await usage()).month;
   const slots = 3;
-  await setSettings(aiOn({ monthlyQuota: before0.used + slots, perCustomerDailyLimit: 50 }));
+  await setSettings(aiOn({ monthlyQuota: before0.used + slots }));
   ai.state.delayMs = 200; // melebarkan jendela balapan
   const h0 = aiHits();
   try {
@@ -822,7 +813,7 @@ test('[MOCK] migrasi intent lama -> basis pengetahuan; skema lama hilang; data w
     ],
   };
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(legacy));
-  const s2 = await startServer({ env: { DATA_DIR: dir, DISABLE_WA: '1', DATA_KEY: '', AI_API_KEY: '' } });
+  const s2 = await startServer({ env: { DATA_DIR: dir, DISABLE_WA: '1', DATA_KEY: '', AI_API_KEY: '', HELIPOD_BASE_URL: ai.baseUrl } });
   try {
     const c2 = new Client(s2.base, { mode: 'basic' });
     const st = (await c2.get('/api/settings')).json;

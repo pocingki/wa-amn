@@ -308,16 +308,13 @@ test('tester: mergeChips, diffTesterView, attentionOf', () => {
   assert.deepEqual(tester.attentionOf({}), { on: false, reason: '' });
 });
 
-test('buildAiVisionPatch: form AI analisis foto terpisah, validasi model & base URL', () => {
-  const { buildAiVisionPatch } = pengaturan;
-  const ok = buildAiVisionPatch({ avEnabled: 'on', avProvider: 'gemini', avModel: ' model  foto ', avBaseUrl: '' }, { aiVision: { timeoutMs: 45000 } });
+test('buildAiVisionPatch: form AI analisis foto terpisah; penyedia dikunci ke Helipod (tidak dikirim dari form)', () => {
+  const { buildAiVisionPatch, HELIPOD } = pengaturan;
+  const ok = buildAiVisionPatch({ avEnabled: 'on', avProvider: 'gemini', avModel: ' model  foto ', avBaseUrl: 'https://lain.com' }, { aiVision: { timeoutMs: 45000 } });
   assert.deepEqual(ok.errors, []);
-  assert.deepEqual(ok.patch, { aiVision: { timeoutMs: 45000, enabled: true, provider: 'gemini', model: 'model foto', baseUrl: '' } });
+  assert.deepEqual(ok.patch, { aiVision: { timeoutMs: 45000, enabled: true, model: 'model foto' } });
   assert.equal('ai' in ok.patch, false, 'tidak menyentuh pengaturan balasan chat');
-  const e1 = buildAiVisionPatch({ avEnabled: 'on', avProvider: 'gemini', avModel: '' });
+  const e1 = buildAiVisionPatch({ avEnabled: 'on', avModel: '' });
   assert.equal(e1.errors[0].field, 'avModel');
-  const e2 = buildAiVisionPatch({ avProvider: 'openai-compatible', avModel: 'm', avBaseUrl: 'ftp://x' });
-  assert.equal(e2.errors[0].field, 'avBaseUrl');
-  const e3 = buildAiVisionPatch({ avProvider: 'lain', avModel: 'm' });
-  assert.equal(e3.errors[0].field, 'avProvider');
+  assert.equal(HELIPOD.baseUrl, 'https://ai.helipod.io/v1');
 });

@@ -203,7 +203,7 @@ test('GET/PUT /api/settings: memuat ai dan knowledge tanpa kunci; validasi; If-M
   secret.setAiKey(K1);
   const g = await call(settingsApi.handle, 'GET', '/api/settings');
   assert.equal(g.status, 200);
-  assert.equal(g.json.ai.provider, 'anthropic');
+  assert.deepEqual([g.json.ai.provider, g.json.ai.baseUrl], ['openai-compatible', 'https://ai.helipod.io/v1'], 'AI dikunci ke Helipod');
   assert.equal(g.json.ai.hasKey, true);
   assert.ok(!('apiKey' in g.json.ai) && !('key' in g.json.ai));
   assert.ok(!('intents' in g.json) && !('slangMap' in g.json));
@@ -245,11 +245,14 @@ test('GET/PUT /api/settings: memuat ai dan knowledge tanpa kunci; validasi; If-M
   assert.equal(settings.get().ai.persona, 'tanpa-header');
 
   // validasi lewat API -> 400 dengan pesan Indonesia, tidak mengulang isi, tidak ada perubahan
+  // Penyedia/alamat dari luar diabaikan (selalu Helipod), bukan galat.
+  for (const ai of [{ provider: 'gemini' }, { baseUrl: 'https://u:p@x.com' }, { provider: 'anthropic', baseUrl: 'https://api.lain.com/v1' }]) {
+    settings.update({ ai });
+    assert.deepEqual([settings.get().ai.provider, settings.get().ai.baseUrl], ['openai-compatible', 'https://ai.helipod.io/v1']);
+  }
   const v1 = settings.get().version;
   const bads = [
-    { ai: { provider: 'tidak-ada' } },
-    { ai: { baseUrl: 'https://u:p@x.com' } },
-    { ai: { provider: 'openai-compatible', baseUrl: '' } },
+    { ai: { enabled: true, model: '' } },
     { phoneFormat: 'nomor' },
     { knowledge: Array.from({ length: 201 }, (_, i) => ({ title: `T${i}`, content: 'c' })) },
     { knowledge: [{ title: 'J', content: 'Z'.repeat(20001) }] },
@@ -288,7 +291,7 @@ test('riwayat versi dan berkas pengaturan tidak memuat kunci; pemulihan tidak me
 
 test('POST /api/ai/test: memakai kunci/model/penyedia tersimpan; hasil disaring; galat terklasifikasi', async () => {
   reset();
-  settings.update({ ai: { enabled: false, provider: 'openai', model: 'model-uji', baseUrl: '', timeoutMs: 9000 } }, { by: 'adm' });
+  settings.update({ ai: { enabled: false, model: 'model-uji', timeoutMs: 9000 } }, { by: 'adm' });
 
   // tanpa kunci / tanpa model / compatible tanpa URL: tidak menghubungi penyedia
   let f = fakes();
@@ -311,10 +314,10 @@ test('POST /api/ai/test: memakai kunci/model/penyedia tersimpan; hasil disaring;
   assert.equal(f.calls.test.length, 1);
   assert.deepEqual(
     { provider: f.calls.test[0].provider, model: f.calls.test[0].model, apiKey: f.calls.test[0].apiKey, timeoutMs: f.calls.test[0].timeoutMs, baseUrl: f.calls.test[0].baseUrl },
-    { provider: 'openai', model: 'model-uji', apiKey: K1, timeoutMs: 9000, baseUrl: '' }
+    { provider: 'openai-compatible', model: 'model-uji', apiKey: K1, timeoutMs: 9000, baseUrl: 'https://ai.helipod.io/v1' }
   );
   const aud = r.audits.find((a) => a.action === 'ai.test');
-  assert.deepEqual(aud.detail, { ok: true, provider: 'openai' });
+  assert.deepEqual(aud.detail, { ok: true, provider: 'openai-compatible' });
 
   // penyedia gagal dengan pesan yang mengutip kunci -> disaring; kind diteruskan
   f = fakes({ providers: { testConnection: async () => ({ ok: false, kind: 'auth', message: `Kunci salah: ${K1} dan sk-lain-abcdef123456` }) } });
@@ -405,7 +408,7 @@ test('server nyata (DATA_KEY aktif): admin vs agent, kunci tidak bocor di respon
     assert.equal(ok.status, 200);
     assert.equal(ok.json.knowledge.length, 1);
     assert.equal((await admin.req('PUT', '/api/settings', { headers: { 'If-Match': `"${v0}"` }, body: { ai: { persona: 'usang' } } })).status, 409);
-    assert.equal((await admin.req('PUT', '/api/settings', { body: { ai: { provider: 'ngawur' } } })).status, 400);
+    assert.equal((await admin.req('PUT', '/api/settings', { body: { ai: { enabled: true, model: '' } } })).status, 400);
     for (const who of [admin, agent]) {
       const r = await who.get('/api/settings');
       assert.equal(r.status, 200);
@@ -413,6 +416,7 @@ test('server nyata (DATA_KEY aktif): admin vs agent, kunci tidak bocor di respon
       assert.equal(r.json.ai.hasKey, true);
     }
     // uji koneksi tanpa nama model berhenti sebelum menghubungi penyedia (tanpa jaringan)
+    assert.equal((await admin.req('PUT', '/api/settings', { body: { ai: { model: '' } } })).status, 200);
     const tst = await admin.req('POST', '/api/ai/test', { body: {} });
     assert.equal(tst.status, 200);
     assert.deepEqual([tst.json.ok, tst.json.kind], [false, 'bad_request']);
@@ -448,8 +452,9 @@ test('AI analisis foto: konfigurasi dan kunci TERPISAH dari balasan chat; uji ko
     aiVision: { enabled: true, provider: 'gemini', model: 'model-foto', baseUrl: '' },
   }, { by: 'adm' });
   assert.deepEqual(
-    (({ enabled, provider, model }) => ({ enabled, provider, model }))(settings.get().aiVision),
-    { enabled: true, provider: 'gemini', model: 'model-foto' },
+    (({ enabled, provider, model, baseUrl }) => ({ enabled, provider, model, baseUrl }))(settings.get().aiVision),
+    { enabled: true, provider: 'openai-compatible', model: 'model-foto', baseUrl: 'https://ai.helipod.io/v1' },
+    'AI foto juga dikunci ke Helipod',
   );
   // validasi: aktif tanpa model ditolak; field asing (apiKey) dibuang
   assert.throws(() => settings.update({ aiVision: { enabled: true, model: '' } }, { by: 'adm' }), (e) => e.code === 'VALIDATION');
@@ -479,12 +484,12 @@ test('AI analisis foto: konfigurasi dan kunci TERPISAH dari balasan chat; uji ko
   assert.equal(r.json.ok, true);
   assert.match(r.json.message, /menerima gambar/);
   const v = f.calls.test.at(-1);
-  assert.deepEqual([v.provider, v.model, v.apiKey, v.image?.mime], ['gemini', 'model-foto', K2, 'image/png']);
+  assert.deepEqual([v.provider, v.model, v.apiKey, v.image?.mime], ['openai-compatible', 'model-foto', K2, 'image/png']);
   assert.ok(Buffer.from(v.image.data, 'base64').subarray(1, 4).toString() === 'PNG');
 
   r = await call(f.handler, 'POST', '/api/ai/test', { body: {} });
   const c = f.calls.test.at(-1);
-  assert.deepEqual([c.provider, c.model, c.apiKey, 'image' in c], ['openai', 'model-chat', K1, false]);
+  assert.deepEqual([c.provider, c.model, c.apiKey, 'image' in c], ['openai-compatible', 'model-chat', K1, false]);
 
   // model tanpa dukungan gambar -> pesan arahan
   const bad = aiApi.createHandler({ loadProviders: async () => ({ testConnection: async () => ({ ok: false, kind: 'bad_request', message: 'Permintaan ditolak.' }) }) });

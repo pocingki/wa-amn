@@ -15,8 +15,12 @@ export const SCHEDULE_DEFAULT = 'Halo Kak {nama}, jadwal terapi Kakak di {klinik
 // Bawaan sebelum penilaian lewat chat (masih memuat link Kritik & Saran): dimigrasikan ke bawaan baru saat dimuat.
 export const OLD_SCHEDULE_DEFAULT = 'Halo Kak {nama}, jadwal terapi Kakak di {klinik} sudah dibuat: {tanggal} pukul {jam} WIB.\nMohon datang 10 menit lebih awal agar durasi terapi tidak berkurang.\n\nKami juga ingin mendengar kritik & saran Kakak tentang pelayanan kami: {link}\n\nTerima kasih.';
 
+export { BOOKING_TRIGGERS, TRIGGERS_MAX, bookingIntent } from './booking-intent.js';
+import { BOOKING_TRIGGERS, bookingIntent } from './booking-intent.js';
+
 export const AGENT_DEFAULTS = {
   enabled: false,
+  bookingTriggers: BOOKING_TRIGGERS, // customer menyatakan mau terapi/booking -> formulir dimulai (selain lead Hot)
   askBooking: true, // tanyakan layanan, tanggal, dan jam booking di formulir
   autoSubmit: true, // saat DP ditandai lunas (Won), data otomatis diajukan ke Acesio
   formIntro: 'Agar booking Anda bisa kami proses, mohon lengkapi data berikut. Salin lalu isi di sebelah titik dua:',
@@ -51,12 +55,13 @@ export function dpText(A, conv, S) {
   return fill(t, conv, S).replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n').trim();
 }
 
-const closed = (lead) => lead && (lead.hotStage === 'Won' || lead.hotStage === 'Lost');
+const closed = (lead) => !!(lead && (lead.hotStage === 'Won' || lead.hotStage === 'Lost'));
 
-/** Perlu memulai formulir? Hanya lead Hot yang bot-nya masih memegang kendali dan nomornya diketahui. */
-export function shouldStart(conv, lead, S) {
+/** Perlu memulai formulir? Lead Hot, atau customer menyatakan mau terapi/booking; bot memegang kendali dan nomornya diketahui. */
+export function shouldStart(conv, lead, S, text = '') {
   const A = agentCfg(S);
-  return !!(A.enabled && lead && lead.status === 'Hot Leads' && !closed(lead) && !conv.form && conv.mode === 'bot' && conv.phoneKnown);
+  if (!A.enabled || closed(lead) || conv.form || conv.mode !== 'bot' || !conv.phoneKnown) return false;
+  return !!((lead && lead.status === 'Hot Leads') || bookingIntent(text, A.bookingTriggers));
 }
 
 export async function begin(d, conv, lead, now) {
@@ -114,7 +119,7 @@ export function step({ conv, msg, S, now, slots = null, qris = false }) {
   const r = f.askedAt && f.missing.length ? parseReply(text, f.missing, now, { services: f.services }) : { values: {}, errors: {}, touched: false };
   if (!r.touched && f.missing.length) {
     // Belum dijawab sebagai formulir: kirim formulir bila belum pernah terkirim; selain itu serahkan ke balasan biasa (mis. tanya DP).
-    if (!f.askedAt) return { consumed: false, replies: [ask(conv, withHints(hintsOf(f), () => formMessage(f.missing, A.formIntro)))], append: true };
+    if (!f.askedAt) return { consumed: false, replies: [{ ...ask(conv, withHints(hintsOf(f), () => formMessage(f.missing, A.formIntro))), tpl: 'formIntro' }], append: true };
     return { consumed: false, replies: [] };
   }
   Object.assign(f.values, r.values);
@@ -201,7 +206,7 @@ export function termsText(A, conv, f) {
 
 function termsReply(A, conv, f, S) {
   return {
-    text: termsText(A, conv, f), kind: 'terms', buttons: TERMS_BUTTONS,
+    text: termsText(A, conv, f), kind: 'terms', buttons: TERMS_BUTTONS, tpl: 'terms',
     commit: (c) => { c.form.termsAsks = (c.form.termsAsks || 0) + 1; c.form.termsSentAt = Date.now(); c.form.termsSummary = bookingSummary(c, c.form); },
   };
 }
@@ -228,7 +233,7 @@ function termsStep({ conv, msg, S, A, f, now, qris }) {
     return {
       consumed: true, terms: rec,
       replies: [{
-        text: dpText(A, conv, S), kind: 'dp_info', image: qris ? 'qris' : null,
+        text: dpText(A, conv, S), kind: 'dp_info', image: qris ? 'qris' : null, tpl: 'dp', fill: (t) => dpText({ ...A, dpMessage: t }, conv, S),
         commit: (c) => { c.form.stage = 'done'; c.form.dpState = 'admin'; c.form.terms = rec; applyReplyEffect(c, 'handover', undefined, now); },
       }],
       attention: 'Customer sudah setuju S&K dan menerima info DP. Cek bukti transfer, lalu klik "Selesaikan percakapan"',

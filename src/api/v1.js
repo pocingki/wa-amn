@@ -12,6 +12,7 @@ import * as retention from '../retention.js';
 import * as visits from '../patient-visits.js';
 import { agentCfg } from '../crm-agent.js';
 import { feedbackTexts, textFallback, startFeedback, RATING_ROWS, RATING_BUTTON } from '../feedback-chat.js';
+import { partsOf, sendExtraParts, numberedText, rememberChoice } from '../bubbles.js';
 
 // Jenis pesan bawaan yang teksnya diatur di Pengaturan WA-AMN (bukan dikirim aplikasi). Hanya pesan biasa dalam
 // jendela 24 jam (gratis); di luar itu ditolak 409 WINDOW_CLOSED, TIDAK memakai template berbayar.
@@ -172,7 +173,14 @@ async function sendMessage(ctx, b) {
   if (!conv) conv = C.getOrCreate(phone, jid, String(b.name ?? '').trim().slice(0, 100)).conv;
   const m = C.addMessage(conv, 'bot', stored, Date.now());
   Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: rate ? 'schedule_confirm' : 'app', sender: `app:${ctx.app.name}` }, via === 'list' ? { list: RATING_ROWS.map((r) => r.title), listButton: RATING_BUTTON } : {});
-  if (rate) startFeedback(conv, { ref: vars.ref, bookingId: lead?.bookingId, now: Date.now() });
+  if (rate) { conv.choices = null; startFeedback(conv, { ref: vars.ref, bookingId: lead?.bookingId, now: Date.now() }); }
+  if (kind === 'scheduleConfirm') {
+    // Bubble tambahan dari Pengaturan (setelah pesan konfirmasi). Gagal kirim tidak menggagalkan respons ini.
+    const wa = dry || ctx.sendText ? null : await import('../whatsapp.js');
+    const io = dry ? { send: async () => ({ waId: `dry-${randomUUID().slice(0, 8)}` }) }
+      : ctx.sendText ? { send: ctx.sendText, sendButtons: ctx.sendButtons, sendList: ctx.sendList } : { send: wa.sendText, sendButtons: wa.sendButtons, sendList: wa.sendList };
+    await sendExtraParts({ ...io, jid, parts: scheduleExtras(vars, S0), store: (x, part) => storeExtra(conv, x, part) });
+  }
   C.save(conv);
   emit('message:new', { phone, by: 'bot', type: 'text' });
   ctx.audit('v1.message.kirim', { phone, app: ctx.app.app, via, dryRun: dry || undefined });
@@ -211,10 +219,24 @@ const LONG_DAY = (ymd) => {
 /** Teks pesan bawaan dari Pengaturan. Tanggal YYYY-MM-DD ditulis lengkap. Baris berisi {link} (teks lama) dibuang. */
 export function kindText(kind, vars, S) {
   if (kind !== 'scheduleConfirm') return '';
-  const A = agentCfg(S);
+  return scheduleFill(agentCfg(S).scheduleMessage, vars, S);
+}
+
+/** Bubble tambahan konfirmasi jadwal (variabel sama dengan pesan konfirmasi). */
+export const scheduleExtras = (vars, S) => partsOf(S, 'schedule', '', (t) => scheduleFill(t, vars, S)).slice(1);
+
+/** Simpan satu bubble tambahan di percakapan (x null = gagal kirim). */
+export function storeExtra(conv, x, part) {
+  const m = C.addMessage(conv, 'bot', x ? x.stored : numberedText(part.text, part.choice), Date.now());
+  Object.assign(m, { type: 'text', status: x ? 'sent' : 'failed', waId: x?.waId, replyKind: 'schedule_confirm_extra' }, x?.shown || {});
+  if (x && part.choice) rememberChoice(conv, part.choice, 'schedule', Date.now());
+  return m;
+}
+
+function scheduleFill(tpl, vars, S) {
   const v = { klinik: S?.brandName || '', ...vars };
   if (/^\d{4}-\d{2}-\d{2}$/.test(v.tanggal || '')) v.tanggal = LONG_DAY(v.tanggal);
-  const t = String(A.scheduleMessage || '').split('\n').filter((l) => !/\{link\}/i.test(l)).join('\n');
+  const t = String(tpl || '').split('\n').filter((l) => !/\{link\}/i.test(l)).join('\n');
   return t.replace(/\{(nama|tanggal|jam|layanan|klinik)\}/gi, (_, k) => v[k.toLowerCase()] || '').replace(/[ \t]{2,}/g, ' ').replace(/ ([,.])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
 }
 

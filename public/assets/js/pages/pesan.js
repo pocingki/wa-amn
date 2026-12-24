@@ -5,6 +5,7 @@ import {
   KNOWLEDGE_LIMITS, knowledgeStats, knowledgeLimitError, validateKnowledgeEntry, filterKnowledge,
   knowledgeFromText, previewKnowledgeImport, knowledgeToMarkdown, newKnowledgeId,
 } from '../lib.js';
+import { mountBubbleEditors, readBubbleEditors, bubbleEditorProblems } from '../bubble-editor.js';
 import { cleanGreeting, normalizeGreetings, DEFAULT_GREETINGS } from './pengaturan.js';
 
 let S, root, canEdit = true, off = null, query = '', greet = [];
@@ -125,9 +126,10 @@ function render() {
   ${canEdit ? '' : `<div class="attn-banner" role="note">${icon('info')}<span>Anda masuk sebagai Agen. Halaman ini hanya bisa dilihat; hanya Admin yang dapat mengubah pengaturan.</span></div>`}
 
   <section class="card space-y-5" aria-labelledby="h-msg">
-    <div><h2 id="h-msg" class="text-xl font-bold">Pesan Otomatis Bot</h2><p class="text-sm text-gray-600">Semua pesan yang dikirim bot diatur di sini, satu tombol simpan.</p></div>
+    <div><h2 id="h-msg" class="text-xl font-bold">Pesan Otomatis Bot</h2><p class="text-sm text-gray-600">Semua pesan yang dikirim bot diatur di sini, satu tombol simpan. Setiap pesan bisa diberi tombol/daftar pilihan dan bubble tambahan.</p></div>
     <form id="msg-form" class="space-y-4" novalidate>
-      ${field('1. Pesan pembuka', `<textarea name="openingMessage" rows="5" maxlength="2000" class="${INP}" ${dis}>${esc(S.openingMessage)}</textarea>`, 'Sapaan pertama. Dikirim ke nomor baru, dan ke nomor lama bila pesannya berisi salam. Boleh berisi menu bernomor (1, 2, 3, ...): balasan angka dijawab AI sesuai pilihan menu. ' + VARS)}
+      ${field('1. Pesan pembuka', `<textarea name="openingMessage" rows="5" maxlength="2000" class="${INP}" ${dis}>${esc(S.openingMessage)}</textarea>`, 'Sapaan pertama. Dikirim ke nomor baru, dan ke nomor lama bila pesannya berisi salam. Menu bisa dibuat lewat Pilihan (tombol/daftar) di bawah, atau ditulis bernomor (1, 2, 3, ...): balasan angka dijawab AI sesuai pilihan menu. ' + VARS)}
+      <div data-bkey="opening" data-src="openingMessage" data-label="Pesan pembuka"></div>
       ${field('Nomor menu "Bicara dengan Admin"', `<input name="menuAdminChoice" inputmode="numeric" maxlength="2" class="${INP} !w-24" value="${esc(S.menuAdminChoice || '')}" ${dis}>`, 'Bila customer membalas angka ini tepat setelah pesan pembuka, percakapan langsung dialihkan ke admin. Kosongkan bila menu tidak punya pilihan admin.')}
       <div class="space-y-2">
         <p class="text-sm font-medium">Kata salam <span class="font-normal text-gray-600">(pemicu pesan pembuka untuk nomor lama)</span></p>
@@ -140,12 +142,16 @@ function render() {
       </div>
       <div class="space-y-2 border-t border-gray-100 pt-4">
         <label class="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="refEnabled" ${ref.enabled ? 'checked' : ''} ${dis}> 2. Tanya dari mana pelanggan mengenal Anda (referensi CRM)</label>
-        ${field('Pertanyaan referensi', `<textarea name="refQuestion" rows="2" maxlength="500" class="${INP}" ${dis}>${esc(ref.question)}</textarea>`, 'Jawaban disimpan sebagai referensi lead (maks. 50 karakter). ' + VARS)}
+        ${field('Pertanyaan referensi', `<textarea name="refQuestion" rows="2" maxlength="500" class="${INP}" ${dis}>${esc(ref.question)}</textarea>`, 'Jawaban disimpan sebagai referensi lead (maks. 50 karakter). Bila memakai daftar sumber, pilihan bernama "Lainnya" membuat bot bertanya sumbernya. ' + VARS)}
+        <div data-bkey="question" data-src="refQuestion" data-label="Pertanyaan referensi"></div>
       </div>
       <div class="border-t border-gray-100 pt-4 space-y-4">
         ${field('3. Pesan setelah semua data terkumpul', `<textarea name="completionMessage" rows="2" maxlength="2000" class="${INP}" ${dis}>${esc(S.completionMessage)}</textarea>`, VARS)}
+        <div data-bkey="completion" data-src="completionMessage" data-label="Pesan setelah data terkumpul"></div>
         ${field('4. Pesan serah-terima ke admin', `<textarea name="handoverMessage" rows="2" maxlength="2000" class="${INP}" ${dis}>${esc(S.handoverMessage)}</textarea>`, 'Dikirim saat percakapan dialihkan dari bot ke admin. ' + VARS)}
+        <div data-bkey="handover" data-src="handoverMessage" data-label="Pesan serah-terima ke admin"></div>
         ${field('5. Respons default (bila AI nonaktif atau belum diatur)', `<textarea name="fallbackMessage" rows="2" maxlength="2000" class="${INP}" ${dis}>${esc(S.fallbackMessage)}</textarea>`, 'Kosongkan agar bot diam.')}
+        <div data-bkey="fallback" data-src="fallbackMessage" data-label="Respons default"></div>
       </div>
       <div id="msg-err" class="form-error" role="alert" hidden></div>
       ${canEdit ? `<button class="${BTN_DARK}">Simpan semua pesan</button>` : ''}
@@ -182,6 +188,7 @@ function render() {
   </section>
 </div>`;
   paintKnowledge();
+  mountBubbleEditors($('#msg-form'), S.bubbles || {}, { dis });
   bind();
 }
 
@@ -200,12 +207,15 @@ function bind() {
     const v = new FormData(e.target), box = $('#msg-err');
     try {
       if (!greet.length) throw new Error('Daftar kata salam tidak boleh kosong.');
+      const probs = bubbleEditorProblems(e.target);
+      if (probs.length) throw new Error(probs[0]);
       const requiredFields = buildReferensi({ enabled: v.get('refEnabled') === 'on', question: v.get('refQuestion') });
       box.hidden = true;
       commit({
         openingMessage: String(v.get('openingMessage') ?? ''), completionMessage: String(v.get('completionMessage') ?? ''),
         handoverMessage: String(v.get('handoverMessage') ?? ''), fallbackMessage: String(v.get('fallbackMessage') ?? ''),
         greetingWords: [...greet], requiredFields, menuAdminChoice: String(v.get('menuAdminChoice') ?? '').trim(),
+        bubbles: readBubbleEditors(e.target),
       });
     } catch (err) { box.textContent = err.message; box.hidden = false; }
   };

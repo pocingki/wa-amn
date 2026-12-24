@@ -179,7 +179,8 @@ function renderHead() {
     <div class="flex-1 min-w-0"><div class="font-medium truncate c-title" tabindex="-1">${esc(nameOf(conv))}</div><div class="text-xs truncate">+${esc(conv.phone)} &middot; ${esc(state)}</div></div>
     <div class="head-actions">${sel
       ? `<span class="text-sm" role="status">${picked.size} dipilih</span><button type="button" data-a="del-sel" class="wa-hbtn" ${picked.size ? '' : 'disabled'}>Hapus</button><button type="button" data-a="cancel-sel" class="wa-hbtn">Batal</button>`
-      : `${isLead && conv.mode === 'admin' ? '<button type="button" data-a="finish" class="wa-hbtn wa-hbtn--primary">Selesaikan percakapan</button>' : ''}
+      : `${conv.mode === 'admin' && S.crmAgent?.enabled !== false ? '<button type="button" data-a="booking-form" class="wa-hbtn wa-hbtn--primary" title="Bot mengirim formulir booking, lalu S&amp;K dan info DP. Setelah customer setuju S&amp;K, chat kembali ke admin.">Kirim formulir booking</button>' : ''}
+         ${isLead && conv.mode === 'admin' ? '<button type="button" data-a="finish" class="wa-hbtn wa-hbtn--primary">Selesaikan percakapan</button>' : ''}
          <button type="button" data-a="${conv.mode === 'bot' ? 'takeover' : 'tobot'}" class="wa-hbtn">${conv.mode === 'bot' ? 'Take over admin' : 'Kembalikan ke bot'}</button>
          ${isLead ? '<a href="#/crm" class="wa-hbtn">Lihat di CRM</a>' : '<button type="button" data-a="to-lead" class="wa-hbtn">Jadikan lead</button>'}
          <button type="button" data-a="kebab" class="wa-hbtn" aria-label="Opsi percakapan" title="Opsi">${icon('dots')}</button>`}</div>`;
@@ -265,6 +266,15 @@ async function onPane(e) {
         toast(a.dataset.a === 'takeover' ? 'Anda mengambil alih percakapan ini' : 'Percakapan dikembalikan ke bot');
         break;
       case 'finish': finishDialog(); break;
+      case 'booking-form': {
+        a.disabled = true;
+        try {
+          await send(`/api/conversations/${phone}/booking-form`, {});
+          await loadConv();
+          toast('Formulir booking terkirim. Bot menangani formulir, S&K, dan info DP, lalu chat kembali ke admin');
+        } finally { a.disabled = false; }
+        break;
+      }
       case 'to-lead': await toLead(); break;
       case 'kebab': {
         const items = [];

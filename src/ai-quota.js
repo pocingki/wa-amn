@@ -13,7 +13,6 @@ import crypto from 'node:crypto';
 const STALE_MS = 10 * 60_000;       // reserved yang tertinggal (proses mati) dibebaskan setelah 10 menit
 const DEFAULT_TZ = 'Asia/Jakarta';
 const DEFAULT_MONTHLY = 1000;
-const DEFAULT_DAILY = 20;
 const DAYS = 30;
 
 const SCHEMA = `
@@ -83,7 +82,6 @@ export function createQuota({ getDb, now = Date.now, getSettings } = {}) {
     return {
       tz: typeof s?.timezone === 'string' && s.timezone ? s.timezone : DEFAULT_TZ,
       monthly: limitOr(s?.ai?.monthlyQuota, DEFAULT_MONTHLY),
-      daily: limitOr(s?.ai?.perCustomerDailyLimit, DEFAULT_DAILY),
     };
   };
 
@@ -133,8 +131,7 @@ export function createQuota({ getDb, now = Date.now, getSettings } = {}) {
       if (row && (row.state === 'reserved' || row.state === 'used')) return { ok: true }; // idempoten: tidak dihitung dua kali
       const m = db.prepare("SELECT COUNT(*) AS c FROM ai_usage WHERE month=? AND state IN ('reserved','used')").get(month);
       if (n(m.c) >= cfg.monthly) return { ok: false, reason: 'monthly' };
-      const d = db.prepare("SELECT COUNT(*) AS c FROM ai_usage WHERE customer_hash=? AND day=? AND state IN ('reserved','used')").get(c, day);
-      if (n(d.c) >= cfg.daily) return { ok: false, reason: 'customer_daily' };
+      // Tanpa batas per customer: hanya kuota bulanan yang membatasi.
       if (row) { // pernah dilepas (refund/basi): buka lagi untuk percobaan ulang dengan kunci yang sama
         db.prepare("UPDATE ai_usage SET state='reserved', customer_hash=?, created_at=?, day=?, month=?, input_tokens=NULL, output_tokens=NULL WHERE key=?")
           .run(c, t, day, month, k);

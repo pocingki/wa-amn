@@ -21,8 +21,8 @@ const readJson = (f) => fs.readFileSync(path.join(process.env.DATA_DIR, f), 'utf
   assert.ok(!('intents' in c) && !('slangMap' in c));
   assert.deepEqual(c.requiredFields, [{ id: 'referensi', type: 'text', enabled: true, question: 'Boleh tahu, Kakak mengetahui kami dari mana?' }]);
   assert.deepEqual(c.ai, {
-    enabled: false, provider: 'anthropic', baseUrl: '', model: '', persona: '', rules: '', maxHistory: 10, maxReplyChars: 600,
-    timeoutMs: 20000, monthlyQuota: 1000, perCustomerDailyLimit: 20,
+    enabled: false, provider: 'openai-compatible', baseUrl: 'https://ai.helipod.io/v1', model: 'deepseek-v4.1-flash', persona: '', rules: '', maxHistory: 10, maxReplyChars: 600,
+    timeoutMs: 20000, monthlyQuota: 1000, burstSeconds: 10,
     quotaExhaustedMessage: 'Terima kasih, pesan Anda kami teruskan ke admin.', errorMessage: '',
   });
   assert.deepEqual(c.knowledge, []);
@@ -103,38 +103,35 @@ const readJson = (f) => fs.readFileSync(path.join(process.env.DATA_DIR, f), 'utf
   const r = s.update({ ai: { persona: '  Ramah dan sopan  ', maxHistory: 999, maxReplyChars: 1, timeoutMs: 'abc', monthlyQuota: -5, perCustomerDailyLimit: 5000, errorMessage: 'Maaf, ada gangguan.' } }, { by: 'x' });
   assert.equal(r.version, v0 + 1);
   assert.deepEqual(
-    [r.ai.persona, r.ai.maxHistory, r.ai.maxReplyChars, r.ai.timeoutMs, r.ai.monthlyQuota, r.ai.perCustomerDailyLimit, r.ai.errorMessage],
-    ['Ramah dan sopan', 30, 50, 20000, 0, 1000, 'Maaf, ada gangguan.']
+    [r.ai.persona, r.ai.maxHistory, r.ai.maxReplyChars, r.ai.timeoutMs, r.ai.monthlyQuota, 'perCustomerDailyLimit' in r.ai, r.ai.errorMessage],
+    ['Ramah dan sopan', 30, 50, 20000, 0, false, 'Maaf, ada gangguan.']
   );
-  assert.equal(r.ai.provider, 'anthropic'); // field yang tidak dikirim tetap
   assert.equal(s.update({ ai: { quotaExhaustedMessage: '   ' } }, { by: 'x' }).ai.quotaExhaustedMessage, s.DEFAULTS.ai.quotaExhaustedMessage);
 
-  for (const p of s.AI_PROVIDERS) assert.equal(s.update({ ai: { provider: p } }, { by: 'x' }).ai.provider, p);
-  const before = s.get().version;
-  for (const bad of ['', 'claude', 'OpenAI ', null, 5, ['openai']]) {
-    assert.throws(() => s.update({ ai: { provider: bad } }, { by: 'x' }), code('VALIDATION'), String(bad));
+  // AI dikunci ke Helipod: penyedia/alamat apa pun dari masukan diabaikan (bukan galat), selalu Helipod
+  const H = ['openai-compatible', 'https://ai.helipod.io/v1'];
+  for (const ai of [{ provider: 'anthropic' }, { provider: 'claude' }, { provider: null }, { baseUrl: 'http://localhost:11434/v1' }, { baseUrl: 'javascript:alert(1)' }, { provider: 'gemini', baseUrl: 'https://x.com/v1?key=abc' }]) {
+    const a = s.update({ ai }, { by: 'x' }).ai;
+    assert.deepEqual([a.provider, a.baseUrl], H, JSON.stringify(ai));
   }
-  assert.equal(s.get().version, before, 'galat validasi tidak mengubah apa pun');
+  assert.deepEqual([s.get().aiVision.provider, s.get().aiVision.baseUrl], H);
+
+  // id model Helipod dari nama model penyedia langsung
+  assert.deepEqual(['gemini-3.8-flash', 'gpt-5.4-mini', 'claude-haiku-4.5', 'deepseek-v4.1-flash', 'qwen3.7-flash', ''].map(s.helipodModel),
+    ['gemini-3-8-flash', 'gpt-5-4-mini', 'claude-haiku-4-5', 'deepseek-v4.1-flash', 'qwen3.7-flash', 'deepseek-v4.1-flash']);
 
   // model = teks bebas (bukan daftar tetap); karakter kontrol dibuang
-  assert.equal(s.update({ ai: { provider: 'openai', model: 'gpt-5-mini-2026\n' } }, { by: 'x' }).ai.model, 'gpt-5-mini-2026');
+  assert.equal(s.update({ ai: { model: 'gpt-5-mini-2026\n' } }, { by: 'x' }).ai.model, 'gpt-5-mini-2026');
   assert.equal(s.update({ ai: { model: 'x'.repeat(300) } }, { by: 'x' }).ai.model.length, 100);
   s.update({ ai: { model: 'model-uji' } }, { by: 'x' });
 
-  // aktif butuh model; 'openai-compatible' butuh URL dasar
-  s.update({ ai: { provider: 'anthropic', model: '' } }, { by: 'x' });
+  // aktif butuh model
+  s.update({ ai: { model: '' } }, { by: 'x' });
+  const before = s.get().version;
   assert.throws(() => s.update({ ai: { enabled: true } }, { by: 'x' }), fail('VALIDATION', /model/i));
+  assert.equal(s.get().version, before, 'galat validasi tidak mengubah apa pun');
   assert.equal(s.update({ ai: { enabled: true, model: 'm1' } }, { by: 'x' }).ai.enabled, true);
-  assert.throws(() => s.update({ ai: { provider: 'openai-compatible' } }, { by: 'x' }), fail('VALIDATION', /URL dasar/));
-  assert.equal(s.update({ ai: { provider: 'openai-compatible', baseUrl: 'http://localhost:11434/v1/' } }, { by: 'x' }).ai.baseUrl, 'http://localhost:11434/v1');
-  assert.equal(s.update({ ai: { enabled: false, provider: 'anthropic', baseUrl: '' } }, { by: 'x' }).ai.enabled, false);
-
-  // URL dasar: http(s) saja, tanpa kredensial/parameter/fragmen
-  for (const bad of ['ftp://x.com', 'bukan url', 'https://user:pass@x.com/v1', 'https://x.com/v1?key=abc', 'https://x.com/v1#a', 'javascript:alert(1)', 'https://x.com/' + 'a'.repeat(300)]) {
-    assert.throws(() => s.update({ ai: { baseUrl: bad } }, { by: 'x' }), fail('VALIDATION', /URL dasar AI/), bad.slice(0, 40));
-  }
-  assert.equal(s.update({ ai: { baseUrl: 'https://api.contoh.id/v1' } }, { by: 'x' }).ai.baseUrl, 'https://api.contoh.id/v1');
-  s.update({ ai: { baseUrl: '' } }, { by: 'x' });
+  assert.equal(s.update({ ai: { enabled: false } }, { by: 'x' }).ai.enabled, false);
 
   // kunci yang terselip di body tidak pernah tersimpan (settings.json, riwayat, publicView)
   const SECRET = 'sk-rahasia-terselip-123456';
