@@ -115,13 +115,6 @@ test('API: keluhan manual + filter + catatan; Won -> wonAt; koreksi pendapatan; 
   assert.equal(lead.survey, undefined, 'tidak ada survei');
   assert.ok(lead.firstVisitAt > 0);
 
-  // uji template: validasi, lalu tanpa koneksi WA -> 502 (tidak ada pesan terkirim)
-  assert.equal((await admin.post('/api/settings/template-test', { kind: 'reminderH1', phone: '6281299990002' })).status, 400, 'nama template belum diisi');
-  const s = await admin.put('/api/settings', { waTemplates: { reminderH1: { name: 'pengingat_booking', language: 'id', params: { nama: '{nama}' } } } });
-  assert.equal(s.status, 200, s.text);
-  assert.equal((await admin.post('/api/settings/template-test', { kind: 'reminderH1', phone: '0812' })).status, 400);
-  const t = await admin.post('/api/settings/template-test', { kind: 'reminderH1', phone: '6281299990002' });
-  assert.equal(t.status, 502, t.text);
-  assert.deepEqual(t.json.parameter, { nama: 'Uji' });
-  assert.equal((await admin.put('/api/settings', { waTemplates: { reminderH1: { name: 'Bad Name' } } })).status, 400);
+  // pengaturan template Watzap (pengingat H-1) sudah dihapus
+  assert.equal((await admin.post('/api/settings/template-test', { kind: 'reminderH1', phone: '6281299990002' })).status, 404);
 });

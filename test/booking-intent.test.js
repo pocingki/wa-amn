@@ -65,7 +65,7 @@ test('admin memegang chat + customer mau booking: bot diam, chat diberi tanda', 
   assert.ok(q);
 });
 
-test('tombol Kirim formulir booking: formulir -> S&K -> DP, lalu chat kembali ke admin', async () => {
+test('tombol Kirim formulir booking: formulir + DP -> S&K -> setuju, lalu chat kembali ke admin', async () => {
   const T = tester(), ph = '6281200000703';
   await T.testerSend(ph, 'halo kak');
   T.testerMode(ph, 'admin');
@@ -73,15 +73,16 @@ test('tombol Kirim formulir booking: formulir -> S&K -> DP, lalu chat kembali ke
   const v = await T.testerBookingForm(ph);
   assert.equal(v.status.mode, 'bot');
   assert.equal(v.needsAttention, false, 'tanda dihapus setelah tombol ditekan');
-  const [sys, form] = v.messages.slice(-2);
+  const [sys, form, dp] = v.messages.slice(-3);
   assert.equal(sys.by, 'system'); assert.match(sys.text, /mengirim formulir booking/);
   assert.equal(form.replyKind, 'form_ask'); assert.match(form.text, /Nama:/);
+  assert.equal(dp.replyKind, 'dp_info');
   T.testerMode(ph, 'admin');
   await assert.rejects(T.testerBookingForm(ph), /sedang berjalan/);
   T.testerMode(ph, 'bot');
   assert.deepEqual((await T.testerSend(ph, FORM)).replies.map((m) => m.replyKind), ['terms']);
   const done = await T.testerSend(ph, 'Saya Setuju');
-  assert.ok(done.replies.some((m) => m.replyKind === 'dp_info'));
+  assert.ok(done.replies.some((m) => m.replyKind === 'agreed'));
   assert.equal(done.status.mode, 'admin');
 });
 
@@ -98,4 +99,32 @@ test('tombol ditolak bila bot yang memegang, agen mati, atau kirim gagal (mode t
   await assert.rejects(bad.testerBookingForm(ph));
   const v = bad.testerView(ph);
   assert.equal(v.status.mode, 'admin', 'gagal: tetap dipegang admin');
+});
+
+// ---------- Formulir buatan admin di pengantar ----------
+import { templateFields } from '../src/crm-form.js';
+const OWN = 'Mohon bantu isi Form Registrasi berikut:\n\nNama Lengkap    :\nTanggal Lahir       :\nJenis Kelamin       :\nKeluhan                :\nNo WhatsApp       : +62\nPekerjaan             :\nDomisili                :\nTanggal Pelayanan :\nWaktu Pelayanan : \nJenis Layanan       : (Fisio/Sport Massage)\n\nUntuk reservasi, kakak wajib membayar down payment (DP) Rp 50.000,- ke rekening\nBRI : 112101000674567\n\nSalam sehat';
+
+test('templateFields: kolom formulir admin dikenali; baris rekening bukan kolom', () => {
+  const t = templateFields(OWN);
+  assert.deepEqual(t.ids, ['name', 'birth_date', 'gender', 'occupation', 'domicile', 'booking_day', 'booking_time', 'booking_services']);
+  assert.deepEqual(t.extras, ['Keluhan', 'No WhatsApp']);
+  assert.ok(!t.lines.some((l) => /BRI/.test(l)));
+  assert.equal(templateFields('Mohon lengkapi data berikut:'), null, 'pengantar biasa');
+});
+
+test('formulir admin: dikirim apa adanya (sekali, tanpa AI, DP tidak diulang) -> S&K -> setuju -> admin', async () => {
+  const T = tester({ formIntro: OWN }), ph = '6281200000705';
+  await T.testerSend(ph, 'halo');
+  const f = await T.testerSend(ph, 'Booking Pemeriksaan');
+  assert.deepEqual(f.replies.map((m) => m.replyKind), ['form_ask'], 'hanya formulir: tanpa balasan AI dan tanpa info DP terpisah');
+  assert.equal(f.replies[0].text, OWN, 'teks pengantar dikirim apa adanya, tanpa daftar kolom kedua');
+  const r = await T.testerSend(ph, 'Nama Lengkap : Budi Santoso\nTanggal Lahir : 01/02/1990\nJenis Kelamin : Laki-laki\nKeluhan : nyeri lutut\nNo WhatsApp : +62 812 3456\nPekerjaan : Guru\nDomisili : Bandung\nTanggal Pelayanan : 29/12/2099\nWaktu Pelayanan : 14.00\nJenis Layanan : Fisio');
+  const terms = r.replies.find((m) => m.replyKind === 'terms');
+  assert.ok(terms); assert.deepEqual(terms.buttons, ['Saya Setuju', 'Ubah Data']);
+  assert.match(terms.text, /Keluhan: nyeri lutut/);
+  const ok = await T.testerSend(ph, 'Saya Setuju');
+  assert.deepEqual(ok.replies.map((m) => m.replyKind), ['agreed']);
+  assert.equal(ok.status.mode, 'admin');
+  assert.equal(T.testerView(ph).data.Keluhan, 'nyeri lutut');
 });

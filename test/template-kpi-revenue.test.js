@@ -1,30 +1,17 @@
-// Template Watzap, pendapatan dari bukti transfer, KPI bulanan. Semua MOCK (tanpa kirim WA nyata).
+// Kirim template Watzap (tingkat API), pendapatan dari bukti transfer, KPI bulanan. Semua MOCK (tanpa kirim WA nyata).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sanitizeTemplate, buildParameter, templateOf, templateNote } from '../src/wa-templates.js';
 import { parseAmount, findProofImage, readAmount, captureRevenue, adminRevenue } from '../src/revenue.js';
 import { computeKpi, monthRange, sanitizeKpiTargets } from '../src/kpi.js';
-import { dueReminders, createRunner } from '../src/crm-followup.js';
 import { createWatzapApi } from '../src/wa-watzap-api.js';
 
-const H = 3600_000;
 // 2026-12-05 10:00 WIB = 03:00 UTC
 const wib = (y, mo, d, h, mi = 0) => Date.UTC(y, mo - 1, d, h - 7, mi);
 
 // ---------------- template ----------------
-test('template: validasi nama/variabel, isi parameter dari placeholder, kosong -> "-"', () => {
-  assert.throws(() => sanitizeTemplate({ name: 'Pengingat Booking' }, 'x'), /huruf kecil/);
-  assert.throws(() => sanitizeTemplate({ name: 'ok', params: { 'Nama': '{nama}' } }, 'x'), /Variabel/);
-  assert.throws(() => sanitizeTemplate({ name: 'ok', params: { nama: '' } }, 'x'), /belum diberi nilai/);
-  const t = sanitizeTemplate({ name: 'pengingat_booking', language: 'id', params: { nama: '{nama}', waktu: '{tanggal} pukul {jam}', layanan: '{layanan}' } }, 'x');
-  assert.deepEqual(buildParameter(t, { nama: 'Budi', tanggal: 'Senin', jam: '10:00', layanan: '' }), { nama: 'Budi', waktu: 'Senin pukul 10:00', layanan: '-' });
-  assert.equal(templateOf({ waTemplates: { reminderH1: { name: '' } } }, 'reminderH1'), null);
-  assert.match(templateNote(t, { nama: 'Budi' }), /^\[Template pengingat_booking\] nama: Budi/);
-});
-
 test('[MOCK Watzap] sendTemplate: body sesuai dokumentasi (template_name, template_language, parameter berupa larik objek)', async () => {
   let body = null;
   const api = createWatzapApi({ apiKey: 'kunci-uji', fetchImpl: async (url, init) => { body = { url, ...JSON.parse(init.body) }; return new Response(JSON.stringify({ status: '200', wamid: 'wamid.ABCDEFGHIJKL' }), { status: 200 }); } });
@@ -67,33 +54,6 @@ test('[MOCK Watzap] sendList: POST /interactive_messages action send_list (bentu
   await assert.rejects(api.sendList('6281200000001', 'x', 'Beri nilai', [{ id: 'a', title: 'Judul pilihan yang terlalu panjang' }]), /24 karakter/);
   await assert.rejects(api.sendList('6281200000001', 'x', 'Teks tombol yang terlalu panjang', rows), /20 karakter/);
   await assert.rejects(api.sendList('6281200000001', 'x'.repeat(1025), 'Beri nilai', rows), /1024/);
-});
-
-test('pengingat H-1: dalam 24 jam pesan biasa; di luar 24 jam pakai template bila diatur, tanpa template ditandai perlu perhatian', async () => {
-  const now = wib(2026, 12, 5, 9, 30);
-  const S0 = { crmAgent: { enabled: true, remindersEnabled: true, reminderH1Time: '09:00' }, brandName: 'Klinik Uji' };
-  const lead = { phone: '6281', name: 'Budi', hotStage: 'Won', data: { booking_day: '2026-12-06', booking_time: '10:00', booking_services: 'Fisioterapi' } };
-  const mkConv = (lastTs) => ({ phone: '6281', jid: '6281@s.whatsapp.net', messages: [{ by: 'customer', ts: lastTs }] });
-  const inside = dueReminders({ convs: [mkConv(now - H)], findLead: () => lead, S: S0, now });
-  assert.equal(inside[0].template, null);
-  assert.equal(inside[0].blocked, null);
-  const noTpl = dueReminders({ convs: [mkConv(now - 48 * H)], findLead: () => lead, S: S0, now });
-  assert.equal(noTpl[0].blocked, 'convia_window');
-  const S1 = { ...S0, waTemplates: { reminderH1: { name: 'pengingat_booking', language: 'id', params: { nama: '{nama}', jam: '{jam}', layanan: '{layanan}' } } } };
-  const c = mkConv(now - 48 * H);
-  const withTpl = dueReminders({ convs: [c], findLead: () => lead, S: S1, now });
-  assert.equal(withTpl[0].blocked, null);
-  assert.deepEqual(withTpl[0].template.parameter, { nama: 'Budi', jam: '10:00', layanan: 'Fisioterapi' });
-
-  const sentTpl = [], sentText = [];
-  const convs = { _all: () => [c], addMessage: (cv, by, text, ts) => { const m = { by, text, ts }; cv.messages.push(m); return m; }, save() {} };
-  const r = createRunner({ convs, findLead: () => lead, getSettings: () => S1, now: () => now, send: async (...a) => (sentText.push(a), { waId: 't' }), sendTemplate: async (...a) => (sentTpl.push(a), { waId: 'watzap:wamid.X' }) });
-  await r.tick();
-  assert.equal(sentText.length, 0);
-  assert.deepEqual(sentTpl[0].slice(1), ['pengingat_booking', 'id', { nama: 'Budi', jam: '10:00', layanan: 'Fisioterapi' }]);
-  assert.match(c.messages.at(-1).text, /^\[Template pengingat_booking\]/);
-  await r.tick();
-  assert.equal(sentTpl.length, 1, 'tidak dikirim dua kali');
 });
 
 test('pendapatan: baca nominal dari jawaban AI; gambar bukti terbaru; koreksi admin', () => {

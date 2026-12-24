@@ -71,12 +71,13 @@ test('lead Hot baru: bot kirim formulir, jawab bertahap, lengkap -> admin, nama 
   assert.match(t.sent.at(-1), /Pekerjaan/);
   r.conv.needsAttention = false; r.conv.attentionReason = null; // sisa dari langkah sebelumnya (tanpa AI di tes)
   r = await processIncoming(M('Pekerjaan: Guru\nDomisili: Bekasi\nTahu kami dari mana: Instagram'), t.d);
-  // formulir lengkap -> ringkasan + S&K dengan tombol; bot tetap memegang chat, belum ada info DP
+  // formulir lengkap -> ringkasan + S&K dengan tombol; bot tetap memegang chat (info DP sudah dikirim bersama formulir)
   assert.equal(r.conv.mode, 'bot');
   assert.equal(r.conv.form.stage, 'terms');
   assert.match(t.sent.at(-1), /Ringkasan booking[\s\S]*Nama: Budi Santoso[\s\S]*Syarat & Ketentuan[\s\S]*DP tidak dapat dikembalikan/);
   assert.deepEqual(t.buttons.at(-1), ['Saya Setuju', 'Ubah Data']);
-  assert.ok(!t.sent.some((x) => /BRI : 112101000674567/.test(x)), 'info DP belum dikirim sebelum setuju');
+  const dpAt = t.sent.findIndex((x) => /BRI : 112101000674567/.test(x));
+  assert.ok(dpAt > t.sent.indexOf(form), 'info DP dikirim bersama (tepat setelah) formulir');
   const lead = t.leads[0];
   assert.equal(lead.name, 'Budi Santoso');
   assert.equal(lead.waName, 'Nama WA', 'nama WA tetap tersimpan');
@@ -87,15 +88,18 @@ test('lead Hot baru: bot kirim formulir, jawab bertahap, lengkap -> admin, nama 
   await processIncoming(M('jam buka sampai jam berapa ya'), t.d);
   assert.equal(r.conv.form.stage, 'terms');
   assert.match(t.sent.at(-1), /Syarat & Ketentuan/);
-  // tekan tombol "Saya Setuju" -> info DP + langsung ke admin
+  // tekan tombol "Saya Setuju" -> pesan setelah setuju + langsung ke admin; info DP tidak diulang
   const r2 = await processIncoming(M('Saya Setuju'), t.d);
-  assert.match(t.sent.at(-1), /down payment \(DP\) Rp 50\.000[\s\S]*BRI : 112101000674567/);
+  assert.match(t.sent.at(-1), /persetujuan S&K sudah kami terima/);
+  assert.equal(t.sent.filter((x) => /BRI : 112101000674567/.test(x)).length, 1, 'info DP hanya sekali');
   assert.equal(r2.conv.mode, 'admin');
   assert.equal(r2.conv.form.stage, 'done');
   assert.equal(r2.conv.needsAttention, true);
   assert.match(r2.conv.attentionReason, /setuju S&K[\s\S]*Selesaikan percakapan/);
   assert.equal(lead.termsAccepted.version, 3);
   assert.equal(lead.termsAccepted.via, 'tombol');
+  assert.equal(lead.termsAccepted.answer, 'Saya Setuju', 'isi balasan customer = bukti');
+  assert.ok(lead.termsAccepted.waId, 'id pesan WhatsApp persetujuan tercatat');
   assert.match(lead.termsAccepted.text, /DP tidak dapat dikembalikan/);
   assert.match(lead.termsAccepted.summary, /Budi Santoso/);
   assert.equal(lead.termsAccepted.bookingId, r2.conv.form.bookingId);
@@ -130,14 +134,14 @@ test('S&K: pengenalan jawaban setuju/ubah', () => {
   for (const x of ['Ubah Data', 'ubah', 'mau ganti data']) assert.equal(isChange(x), true, x);
 });
 
-test('S&K belum diatur: data lengkap -> langsung ke admin dengan peringatan (tanpa info DP)', async () => {
+test('S&K belum diatur: data lengkap -> langsung ke admin dengan peringatan (info DP hanya bersama formulir)', async () => {
   const t = mk(NEW);
   t.d.settings = { get: () => ({ ...S, crmAgent: { ...S.crmAgent, termsText: '' } }) };
   await processIncoming(M('mau booking'), t.d);
   const r = await processIncoming(M('Nama: Budi Santoso\nJenis kelamin: L\nTanggal lahir: 05/03/1990\nPekerjaan: Guru\nDomisili: Bekasi\nTahu kami dari mana: Instagram'), t.d);
   assert.equal(r.conv.mode, 'admin');
   assert.match(r.conv.attentionReason, /S&K belum diatur/);
-  assert.ok(!t.sent.some((x) => /BRI/.test(x)));
+  assert.equal(t.sent.filter((x) => /BRI/.test(x)).length, 1);
 });
 
 test('customer lama: hanya kolom kosong yang ditanya, nama dari Acesio dipakai', async () => {
@@ -178,15 +182,14 @@ test('Acesio tidak terjangkau: formulir lengkap dipakai (bukan galat)', async ()
 test('Pengaturan: patch Agen CRM valid dan menolak jeda tidak masuk akal', async () => {
   const { buildSettingsPatch } = await import('../public/assets/js/pages/pengaturan.js');
   const base = { brandName: 'A', botName: 'B', adminName: 'C', retentionDays: '0', botDurationMinutes: '0', adminAutoReturnMinutes: '0', staleMinutes: '10', fallbackCooldownMinutes: '30', sendRateLimitPerMinute: '20', attentionMinutes: '30' };
-  const ok = buildSettingsPatch({ ...base, crmAgentForm: '1', crmEnabled: 'on', crmAskBooking: '', crmAutoSubmit: '', crmReminders: 'on', crmTriggers: 'mau terapi\n booking ,\n\nreservasi', crmFormIntro: 'Isi ya', crmTerms: '1. DP hangus bila batal', crmDpMessage: 'Bayar {nominal}', crmSchedule: 'Jadwal {tanggal}', crmRateQ: 'Nilai?', crmRateC: 'Kritik?', crmRateT: 'Makasih', crmDpAmount: 'Rp 100.000', crmBank: 'BCA 1', crmH1Time: '09:00', crmH0Time: '07:30', crmH1Message: 'h1', crmH0Message: 'h0' }, {});
+  const ok = buildSettingsPatch({ ...base, crmAgentForm: '1', crmEnabled: 'on', crmAskBooking: '', crmAutoSubmit: '', crmTriggers: 'mau terapi\n booking ,\n\nreservasi', crmAgreed: 'Makasih, admin cek DP', crmFormIntro: 'Isi ya', crmTerms: '1. DP hangus bila batal', crmDpMessage: 'Bayar {nominal}', crmSchedule: 'Jadwal {tanggal}', crmRateQ: 'Nilai?', crmRateC: 'Kritik?', crmRateT: 'Makasih', crmDpAmount: 'Rp 100.000', crmBank: 'BCA 1' }, {});
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(ok.patch.crmAgent, {
-    enabled: true, askBooking: false, autoSubmit: false, remindersEnabled: true, formIntro: 'Isi ya', termsText: '1. DP hangus bila batal', dpMessage: 'Bayar {nominal}', scheduleMessage: 'Jadwal {tanggal}',
+    enabled: true, askBooking: false, autoSubmit: false, formIntro: 'Isi ya', termsText: '1. DP hangus bila batal', dpMessage: 'Bayar {nominal}', agreedMessage: 'Makasih, admin cek DP', scheduleMessage: 'Jadwal {tanggal}',
     ratingQuestion: 'Nilai?', commentQuestion: 'Kritik?', thanksMessage: 'Makasih', dpAmount: 'Rp 100.000', bankAccounts: 'BCA 1', bookingTriggers: ['mau terapi', 'booking', 'reservasi'],
-    reminderH1Time: '09:00', reminderH0Time: '07:30', reminderH1Message: 'h1', reminderH0Message: 'h0',
   });
-  const bad = buildSettingsPatch({ ...base, crmAgentForm: '1', crmTerms: '', crmH1Time: '9', crmH0Time: '07:00' }, {});
-  assert.equal(bad.errors.filter((e) => /^crmTerms|^crmH1Time/.test(e.field)).length, 2);
-  assert.equal(buildSettingsPatch({ ...base, crmAgentForm: '1', crmTerms: 'x'.repeat(701), crmH1Time: '09:00', crmH0Time: '07:00' }, {}).errors[0].field, 'crmTerms');
+  const bad = buildSettingsPatch({ ...base, crmAgentForm: '1', crmTerms: '' }, {});
+  assert.equal(bad.errors.filter((e) => /^crmTerms/.test(e.field)).length, 1);
+  assert.equal(buildSettingsPatch({ ...base, crmAgentForm: '1', crmTerms: 'x'.repeat(701) }, {}).errors[0].field, 'crmTerms');
   assert.equal('crmAgent' in buildSettingsPatch(base, {}).patch, false, 'form lain tidak menyentuh agen');
 });

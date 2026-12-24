@@ -219,14 +219,32 @@ function renderFoot() {
 const reset = () => { kHead = kBody = ''; };
 
 const CANCEL_REASONS = ['Batal booking', 'Tidak membayar DP', 'Hanya bertanya', 'Jadwal tidak cocok', 'Lainnya'];
-// Selesaikan percakapan: sudah bayar DP (Calon Customer, diajukan ke Acesio) atau tidak jadi (keterangan wajib).
+// Keadaan booking (sama dengan bookingState di server): pilihan Selesaikan percakapan mengikuti keadaan ini.
+export function bookingStateOf(c) {
+  const f = c?.form;
+  if (!f) return 'none';
+  if (f.stage === 'done' && f.bookingId && f.terms && f.terms.bookingId === f.bookingId) return 'agreed';
+  return 'progress';
+}
+const OUTCOMES = {
+  paid: ['Sudah bayar DP', 'Customer menjadi Calon Customer. Data diri, booking, dan persetujuan S&amp;K dikirim ke Acesio untuk dicarikan terapis dan waktu terapi.'],
+  cancelled: ['Tidak jadi', 'Tahap lead menjadi Lost. Tulis keterangan detail untuk catatan tim.'],
+  done: ['Selesai, kembalikan ke bot', 'Chat biasa tanpa booking: status lead tidak berubah, tidak diajukan ke Acesio, dan tidak ada penilaian.'],
+};
+// agreed: sudah setuju S&K -> bayar / tidak jadi. progress: formulir berjalan -> tidak jadi / selesai. none: hanya selesai.
+export const outcomesFor = (state) => (state === 'agreed' ? ['paid', 'cancelled'] : state === 'progress' ? ['cancelled', 'done'] : ['done']);
+
 function finishDialog() {
   const at = phone;
+  const state = bookingStateOf(conv);
+  const opts = outcomesFor(state);
+  const note = state === 'none' ? '<p class="text-xs text-gray-600">Tidak ada booking di percakapan ini. Untuk booking, klik <b>Kirim formulir booking</b> dulu; pilihan <b>Sudah bayar DP</b> muncul setelah customer menyetujui S&amp;K.</p>'
+    : state === 'progress' ? '<p class="text-xs text-gray-600">Customer belum menyetujui S&amp;K, jadi <b>Sudah bayar DP</b> belum bisa dipilih.</p>' : '';
   const d = modal('Selesaikan percakapan', `
     <fieldset class="space-y-2"><legend class="text-sm font-medium text-gray-800 mb-1">Hasil percakapan</legend>
-      <label class="flex gap-2 items-start"><input type="radio" name="outcome" value="paid" class="mt-1"><span><b>Sudah bayar DP</b><br><span class="text-xs text-gray-600">Customer menjadi Calon Customer. Data diri, booking, dan persetujuan S&amp;K dikirim ke Acesio untuk dicarikan terapis dan waktu terapi.</span></span></label>
-      <label class="flex gap-2 items-start"><input type="radio" name="outcome" value="cancelled" class="mt-1"><span><b>Tidak jadi</b><br><span class="text-xs text-gray-600">Tahap lead menjadi Lost. Tulis keterangan detail untuk catatan tim.</span></span></label>
+      ${opts.map((o) => `<label class="flex gap-2 items-start"><input type="radio" name="outcome" value="${o}" class="mt-1"${opts.length === 1 ? ' checked' : ''}><span><b>${OUTCOMES[o][0]}</b><br><span class="text-xs text-gray-600">${OUTCOMES[o][1]}</span></span></label>`).join('')}
     </fieldset>
+    ${note}
     <div data-cancel hidden class="space-y-3">
       <label class="block text-sm font-medium text-gray-800">Alasan<select name="reason" class="${INP} mt-1"><option value="">Pilih alasan</option>${CANCEL_REASONS.map((r) => `<option>${esc(r)}</option>`).join('')}</select></label>
       <label class="block text-sm font-medium text-gray-800">Keterangan detail<textarea name="note" rows="3" maxlength="1000" class="${INP} mt-1" placeholder="Contoh: customer minta jadwal ulang bulan depan karena dinas"></textarea></label>
@@ -237,10 +255,11 @@ function finishDialog() {
     if (v.outcome === 'cancelled' && !v.reason) throw new Error('Pilih alasan tidak jadi');
     if (v.outcome === 'cancelled' && String(v.note || '').trim().length < 5) throw new Error('Tulis keterangan detail (minimal 5 karakter)');
     const r = await send(`/api/conversations/${at}/finish`, { outcome: v.outcome, reason: v.reason, note: v.note });
-    if (phone === at) await loadConv();
-    toast(v.outcome === 'cancelled' ? 'Percakapan diselesaikan: tidak jadi'
-      : r?.acesio === 'sent' ? 'Calon Customer diajukan ke Acesio untuk dijadwalkan'
-        : 'Percakapan diselesaikan, tetapi pengajuan ke Acesio gagal. Dicoba ulang otomatis atau ajukan manual di CRM');
+    await tick(); // daftar kiri (label Admin/Bot) dan isi percakapan sekaligus
+    toast(v.outcome === 'done' ? 'Percakapan diselesaikan, kembali ke bot'
+      : v.outcome === 'cancelled' ? 'Percakapan diselesaikan: tidak jadi'
+        : r?.acesio === 'sent' ? 'Calon Customer diajukan ke Acesio untuk dijadwalkan'
+          : 'Percakapan diselesaikan, tetapi pengajuan ke Acesio gagal. Dicoba ulang otomatis atau ajukan manual di CRM');
   }, 'Selesaikan');
   const box = d.form.querySelector('[data-cancel]');
   d.form.addEventListener('change', (e) => { if (e.target.name === 'outcome') box.hidden = e.target.value !== 'cancelled'; });
@@ -262,7 +281,7 @@ async function onPane(e) {
       case 'back': close(); break;
       case 'takeover': case 'tobot':
         await send(`/api/conversations/${phone}/mode`, { mode: a.dataset.a === 'takeover' ? 'admin' : 'bot' });
-        await loadConv();
+        await tick(); // daftar kiri ikut diperbarui
         toast(a.dataset.a === 'takeover' ? 'Anda mengambil alih percakapan ini' : 'Percakapan dikembalikan ke bot');
         break;
       case 'finish': finishDialog(); break;

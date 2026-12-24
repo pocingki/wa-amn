@@ -6,7 +6,6 @@ import { load, save } from './jsonfile.js';
 import { hasAiKey, hasVisionKey } from './ai-secret.js';
 import { AGENT_DEFAULTS, TERMS_MAX, TRIGGERS_MAX, OLD_SCHEDULE_DEFAULT } from './crm-agent.js';
 import { cleanBubbles } from './bubbles.js';
-import { TEMPLATE_DEFAULTS, sanitizeTemplates } from './wa-templates.js';
 import { KPI_TARGET_DEFAULTS, sanitizeKpiTargets } from './kpi.js';
 import { normalizeHex, checkBase } from '../public/assets/js/brand-color.js';
 
@@ -66,7 +65,6 @@ export const DEFAULTS = {
   maxMediaMB: 16,
   retentionDays: 0, // 0 = simpan selamanya
   inactiveDays: 90, // Patient tanpa kunjungan Acesio lebih dari N hari -> Inactive
-  waTemplates: structuredClone(TEMPLATE_DEFAULTS), // template Watzap di luar 24 jam (pengingat H-1, form pernyataan, kritik & saran)
   kpiTargets: { ...KPI_TARGET_DEFAULTS }, // target KPI bulanan (0 = tanpa target)
   notify: { webhookUrl: '', telegramBotToken: '', telegramChatId: '', onHot: true, onDisconnected: true, attentionMinutes: 30 },
   // Kata salam: pesan nomor lama hanya memicu pembuka bila salah satunya muncul di 3 kata pertama ('p' hanya bila seluruh pesan).
@@ -287,8 +285,7 @@ function cleanAgent(p, base, load = false) {
   const o = { ...b };
   if ('enabled' in x) o.enabled = !!x.enabled;
   for (const k of ['askBooking', 'autoSubmit']) if (k in x) o[k] = !!x[k];
-  if ('remindersEnabled' in x) o.remindersEnabled = !!x.remindersEnabled;
-  for (const k of ['formIntro', 'dpMessage', 'scheduleMessage', 'reminderH1Message', 'reminderH0Message']) if (k in x) o[k] = str(x[k], 1000) || AGENT_DEFAULTS[k];
+  for (const k of ['formIntro', 'dpMessage', 'agreedMessage', 'scheduleMessage']) if (k in x) o[k] = str(x[k], 1000) || AGENT_DEFAULTS[k];
   for (const k of ['ratingQuestion', 'commentQuestion', 'thanksMessage']) if (k in x) o[k] = str(x[k], 500) || AGENT_DEFAULTS[k];
   if (load) {
     o.termsText = str(x.termsText, TERMS_MAX);
@@ -303,7 +300,10 @@ function cleanAgent(p, base, load = false) {
     if (t.length > TERMS_MAX) throw err('VALIDATION', `Teks S&K maksimal ${TERMS_MAX} karakter.`);
     if (t && t !== String(b.termsText || '').trim()) { o.termsText = t; o.termsVersion = (Number(b.termsVersion) || 0) + 1; o.termsUpdatedAt = Date.now(); }
   }
-  for (const k of ['proofMessage', 'dpNotReceivedMessage', 'followUpDelaysMinutes', 'followUpMessages']) delete o[k]; // fitur lama (dihapus)
+  // fitur lama (dihapus): follow up DP otomatis, pengingat booking H-1/hari H
+  for (const k of ['proofMessage', 'dpNotReceivedMessage', 'followUpDelaysMinutes', 'followUpMessages', 'remindersEnabled', 'reminderH1Time', 'reminderH0Time', 'reminderH1Message', 'reminderH0Message']) delete o[k];
+  // Agen CRM tidak bisa disimpan aktif tanpa S&K: tanpa S&K customer tidak bisa setuju, jadi booking tidak bisa diajukan ke Acesio.
+  if (!load && o.enabled && !String(o.termsText || '').trim()) throw err('VALIDATION', 'Isi teks S&K dulu di Agen CRM. Tanpa S&K, booking customer tidak bisa disetujui dan tidak bisa diajukan ke Acesio.');
   if ('bookingTriggers' in x) {
     const list = (Array.isArray(x.bookingTriggers) ? x.bookingTriggers : String(x.bookingTriggers ?? '').split(/[\n,]/))
       .map((t) => String(t ?? '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 40)).filter(Boolean);
@@ -311,7 +311,6 @@ function cleanAgent(p, base, load = false) {
   } else if (!Array.isArray(o.bookingTriggers)) o.bookingTriggers = [...AGENT_DEFAULTS.bookingTriggers];
   if ('dpAmount' in x) o.dpAmount = str(x.dpAmount, 60);
   if ('bankAccounts' in x) o.bankAccounts = str(x.bankAccounts, 600);
-  for (const k of ['reminderH1Time', 'reminderH0Time']) if (k in x) o[k] = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(x[k]).trim()) ? String(x[k]).trim() : AGENT_DEFAULTS[k];
   return o;
 }
 
@@ -336,7 +335,6 @@ function clean(p, base) {
     o.waProvider = p.waProvider.trim();
   }
   for (const k of ['openingMessage', 'fallbackMessage', 'handoverMessage', 'completionMessage']) if (k in p) o[k] = str(p[k], 2000);
-  if ('waTemplates' in p) o.waTemplates = { ...(base?.waTemplates || TEMPLATE_DEFAULTS), ...sanitizeTemplates(p.waTemplates) };
   if ('kpiTargets' in p) o.kpiTargets = { ...(base?.kpiTargets || KPI_TARGET_DEFAULTS), ...sanitizeKpiTargets(p.kpiTargets) };
   if ('menuAdminChoice' in p) {
     const v = String(p.menuAdminChoice ?? '').trim();
@@ -441,7 +439,7 @@ function normalize(saved) {
   s.notify = { ...DEFAULTS.notify, ...(saved.notify && typeof saved.notify === 'object' ? saved.notify : {}) };
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   s.kpiTargets = { ...KPI_TARGET_DEFAULTS, ...obj(saved.kpiTargets) };
-  s.waTemplates = Object.fromEntries(Object.entries(TEMPLATE_DEFAULTS).map(([k, d]) => [k, { ...d, ...obj(obj(saved.waTemplates)[k]) }]));
+  delete s.waTemplates; // template Watzap (pengingat H-1) sudah dihapus
   // Pengaturan dari sebelum AI dikunci ke Helipod: nama model disesuaikan ke id Helipod.
   const toHelipod = (x) => (x && typeof x === 'object' && x.baseUrl !== HELIPOD.baseUrl && x.baseUrl !== helipodBase() ? { ...x, model: helipodModel(x.model) } : x);
   s.ai = cleanAi(toHelipod(saved.ai), DEFAULTS.ai, false);

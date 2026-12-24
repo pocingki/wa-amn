@@ -98,13 +98,18 @@ export async function mount(el) {
         <label class="flex items-center gap-2"><input type="checkbox" id="t-stale"> Pesan basi (lebih lama dari ${esc(S.staleMinutes ?? 10)} menit)</label>
         <p class="text-xs text-gray-600">Dua pilihan di atas berlaku untuk pesan berikutnya yang Anda kirim.</p>
         <div class="border-t border-gray-100 pt-3 space-y-2">
+          <div class="font-medium">Selesaikan percakapan (DP sudah dibayar)</div>
+          <button type="button" data-t="finish-paid" class="${BTN_LIGHT}" title="Hanya setelah customer menekan Saya Setuju pada S&amp;K (sama dengan aslinya)">Simulasikan Selesaikan percakapan: Sudah bayar DP</button>
+          <p class="text-xs text-gray-600">Seolah admin menekan Selesaikan percakapan &rarr; Sudah bayar DP. Penilaian (daftar "Beri nilai" 1&ndash;5) dikirim setelah chat sepi 30 menit: tekan <b>+1 jam</b> di atas untuk melihatnya.</p>
+        </div>
+        <div class="border-t border-gray-100 pt-3 space-y-2">
           <div class="font-medium">Konfirmasi jadwal dari Acesio</div>
           <div class="flex flex-wrap items-end gap-2">
             <div><label for="t-sc-day" class="block text-xs text-gray-600 mb-1">Tanggal</label><input id="t-sc-day" type="date" class="${INP} !w-40"></div>
             <div><label for="t-sc-time" class="block text-xs text-gray-600 mb-1">Jam</label><input id="t-sc-time" type="time" value="10:00" class="${INP} !w-28"></div>
             <button type="button" data-t="schedule" class="${BTN_LIGHT}">Simulasikan jadwal dibuat</button>
           </div>
-          <p class="text-xs text-gray-600">Seolah admin Acesio membuat jadwal untuk customer ini: pesan konfirmasi + tombol "Beri nilai" dikirim, lalu balasan berikutnya masuk alur penilaian. Tanggal kosong = besok. Tidak ada yang dikirim ke Acesio.</p>
+          <p class="text-xs text-gray-600">Seolah admin Acesio membuat jadwal untuk customer ini: pesan konfirmasi jadwal dikirim (tanpa penilaian). Penilaian sudah ditanyakan di akhir percakapan booking, bukan di sini. Tanggal kosong = besok. Tidak ada yang dikirim ke Acesio.</p>
         </div>
         <div class="border-t border-gray-100 pt-3 space-y-2">
           <label for="t-pr" class="block font-medium">Balasan admin dari HP</label>
@@ -310,12 +315,21 @@ async function onAction(e) {
       chip('Admin menekan "Kirim formulir booking": bot menangani formulir, S&K, dan info DP');
       await resync(p, before);
       return;
+    } else if (b.dataset.t === 'finish-paid') {
+      const before = snapshot();
+      const p = phone;
+      const r = await send('/api/tester/finish-paid', { phone: p });
+      if (gone || p !== phone) return;
+      setView(r);
+      chip('Percakapan diselesaikan: DP sudah dibayar. Tekan +1 jam untuk melihat penilaian');
+      await resync(p, before);
+      return;
     } else if (b.dataset.t === 'schedule') {
       const before = snapshot();
       const p = phone;
       const r = await send('/api/tester/schedule-confirm', { phone: p, tanggal: $('#t-sc-day').value || undefined, jam: $('#t-sc-time').value || undefined });
       if (gone || p !== phone) return;
-      chip('Acesio membuat jadwal (simulasi): konfirmasi jadwal + permintaan nilai dikirim');
+      chip('Acesio membuat jadwal (simulasi): konfirmasi jadwal dikirim');
       setView(r.view);
       await resync(p, before);
       return;

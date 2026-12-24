@@ -706,7 +706,7 @@ test('[MOCK] UI Pengaturan menawarkan Watzap dan Convia, tanpa QR/Baileys; backe
 });
 
 // ================================================================ 9. Aturan bisnis -> Acesio (server palsu)
-test('[MOCK] Acesio: kesiapan data, payload (name, phone kanonik, platform=referensi), replayed tidak dianggap kiriman baru', async () => {
+test('[MOCK] Acesio: kesiapan data; tanpa persetujuan S&K pengajuan ditolak (TERMS_REQUIRED)', async () => {
   const phone = newPhone();
   await inbound(phone, 'Halo', { name: 'Budi Santoso' });
   await inbound(phone, 'Instagram', { name: 'Budi Santoso' });
@@ -730,33 +730,13 @@ test('[MOCK] Acesio: kesiapan data, payload (name, phone kanonik, platform=refer
   const rd1 = d1.lead?.acesioReadiness || d1.acesioReadiness;
   assert.deepEqual(rd1, { eligible: true, ready: true, missing: [] });
 
+  // Lead ini belum melewati S&K (tombol Saya Setuju): booking wajib S&K, jadi tidak boleh masuk Acesio.
+  // Isi pengajuan + replayed diuji di crm-api.test.js / acesio-queue.test.js dengan lead yang sudah setuju S&K.
   const r1 = await c.post(`/api/leads/${lead.id}/send-to-acesio`, {});
-  assert.equal(r1.status, 200, r1.text);
-  assert.equal(acesio.state.requests.length, 1);
-  const req = acesio.state.requests[0];
-  assert.equal(req.key, ACESIO_KEY);
-  assert.equal(req.body.name, 'Budi Santoso');
-  assert.equal(req.body.phone, phone, 'nomor kanonik (angka) apa adanya dari JID');
-  assert.match(req.body.phone, /^\d+$/);
-  assert.equal(req.body.platform, 'Instagram', 'platform = referensi');
-  assert.equal(typeof req.body.keyword, 'string');
-  assert.ok(req.body.keyword.length <= 100);
-  assert.equal(req.body.wa_lead_id, lead.id);
-  assert.ok('note' in req.body && 'data' in req.body);
-  assert.equal(acesio.state.byLead.get(lead.id).referensi, 'Instagram');
-  assert.equal(acesio.state.byLead.get(lead.id).phone, phone, 'normalisasi Acesio tidak mengubah nomor kanonik');
-  assert.equal((await leadOf(phone)).acesioStatus, 'sent');
-  assert.equal((await leadOf(phone)).acesioReplayed, false);
-
-  // Kirim lagi (wa_lead_id sama): Acesio menjawab replayed -> bukan pengiriman baru.
-  const r2 = await c.post(`/api/leads/${lead.id}/send-to-acesio`, {});
-  assert.equal(r2.status, 200, r2.text);
-  assert.equal(r2.json.replayed, true);
-  assert.equal(r2.json.message, 'Sudah ada di Acesio (tidak diperbarui)');
-  assert.equal(acesio.state.byLead.size, 1, 'tidak ada rekaman baru di Acesio');
-  const after1 = await leadOf(phone);
-  assert.equal(after1.acesioStatus, 'sent');
-  assert.equal(after1.acesioSentAt, (await leadOf(phone)).acesioSentAt);
+  assert.equal(r1.status, 400, r1.text);
+  assert.equal(r1.json.code, 'TERMS_REQUIRED');
+  assert.equal(acesio.state.requests.length, 0, 'tidak ada yang terkirim ke Acesio');
+  assert.notEqual((await leadOf(phone)).acesioStatus, 'sent');
 });
 
 test('[MOCK] Acesio: data kurang (referensi/nama) -> 400 dengan daftar yang kurang, tanpa menyentuh Acesio', async () => {

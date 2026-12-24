@@ -10,10 +10,11 @@ const ROUTES = {
   '/pesan': './pages/pesan.js',
   '/percakapan': './pages/percakapan.js',
   '/crm': './pages/crm.js',
+  '/penilaian': './pages/penilaian.js',
   '/bot-tester': './pages/tester.js',
   '/pengaturan': './pages/pengaturan.js',
 };
-const TITLES = { '/pesan': 'Pesan', '/percakapan': 'Percakapan Masuk', '/crm': 'CRM', '/bot-tester': 'Bot Tester', '/pengaturan': 'Pengaturan' };
+const TITLES = { '/pesan': 'Pesan', '/percakapan': 'Percakapan Masuk', '/crm': 'CRM', '/penilaian': 'Penilaian', '/bot-tester': 'Bot Tester', '/pengaturan': 'Pengaturan' };
 let current = null;
 let navId = 0;
 let brand = 'Amnan';

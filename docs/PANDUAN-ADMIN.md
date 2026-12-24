@@ -8,6 +8,7 @@ Untuk admin/CS yang memakai dashboard setiap hari. Tidak perlu pengetahuan tekni
 |---|---|
 | **Percakapan Masuk** | Membaca dan membalas chat WhatsApp customer, mengambil alih dari bot. |
 | **CRM** | Daftar lead (calon customer), status Cold/Warm/Hot/Patient/Inactive, follow-up, penugasan, pengajuan ke Acesio. |
+| **Penilaian** | Nilai 1-5 dan kritik & saran customer setelah booking (hanya di WA-AMN). |
 | **Pesan** | Template dan pesan bot. |
 | **Pengaturan** | WhatsApp, Balasan AI, Agen CRM, Integrasi (Acesio), Notifikasi & data. Sebagian hanya untuk admin. |
 
@@ -20,14 +21,15 @@ Titik status di kanan atas menunjukkan sambungan WhatsApp: hijau = tersambung; a
 3. **Membalas customer:** buka Percakapan Masuk, pilih chat. Bila bot sedang menangani dan Anda ingin membalas sendiri, klik **Take over admin**. Setelah selesai, klik **Kembalikan ke bot**.
    - WhatsApp resmi hanya mengizinkan pesan bebas dalam **24 jam** sejak pesan terakhir customer. Lewat dari itu, tunggu customer menulis lagi.
 4. **Booking lewat bot:** customer mengisi form data diri → bot mengirim **ringkasan booking + S&K** dengan tombol **Saya Setuju** / **Ubah Data** (atau customer membalas SETUJU) → bot mengirim info DP dan percakapan langsung dialihkan ke admin. Cek bukti transfer, lalu klik **Selesaikan percakapan** di Percakapan Masuk:
-   - **Sudah bayar DP** → lead menjadi **Calon Customer** (Won). Data diri, booking, S&K, dan waktu DP dikirim ke Acesio; admin Acesio memilih terapis dan jam. Saat jadwal dibuat, customer otomatis menerima konfirmasi jadwal dan diminta memberi nilai lewat chat (gratis bila masih dalam 24 jam; lewat dari itu Acesio meminta staf menghubungi manual).
-   - **Tidak jadi** → pilih alasan dan wajib isi catatan detail. Lead menjadi Lost dan catatannya tersimpan.
+   - **Sudah bayar DP** → lead menjadi **Calon Customer** (Won). Data diri, booking, S&K, dan waktu DP dikirim ke Acesio; admin Acesio memilih terapis dan jam. Saat jadwal dibuat, customer otomatis menerima konfirmasi jadwal (gratis bila masih dalam 24 jam; lewat dari itu Acesio meminta staf menghubungi manual). Penilaian ditanyakan bot 30 menit setelah chat sepi. Pilihan ini hanya muncul bila customer sudah menyetujui S&K untuk booking itu.
+   - **Tidak jadi** → pilih alasan dan wajib isi catatan detail. Lead menjadi Lost dan catatannya tersimpan. Hanya muncul bila ada booking yang sedang berjalan.
+   - **Selesai, kembalikan ke bot** → untuk chat biasa tanpa booking (mis. customer bertanya alamat setelah booking selesai). Status lead tidak berubah, tidak diajukan ke Acesio, dan tidak ada penilaian.
    - Setelah itu percakapan kembali ke bot. Tidak ada balasan otomatis "bukti diterima" maupun pengingat DP otomatis.
 5. **Sore:** pastikan tidak ada lead "Perlu dibalas" yang tertinggal; isi tanggal dan catatan follow-up untuk besok.
 
 ## 3. Mengajukan data ke Acesio secara manual
 
-1. Buka lead (status Hot Leads, tahap Won).
+1. Buka lead (status Hot Leads, tahap Won). **Customer wajib sudah menyetujui S&K untuk booking itu** (tombol Saya Setuju). Tanpa S&K pengajuan ditolak; kirim dulu formulir booking lewat tombol **Kirim formulir booking** di percakapan.
 2. Panel **Acesio** menunjukkan data yang masih kurang. Lengkapi dulu (nama, referensi, data customer).
 3. Klik **Ajukan ke Acesio**. Muncul dialog **Pilih data yang diajukan**:
    - Nama, nomor WhatsApp, dan referensi **selalu** dikirim.
@@ -64,11 +66,18 @@ Diatur di **Pengaturan → Agen CRM**:
 - **Kapan formulir booking dikirim**: begitu customer menyatakan mau terapi/booking (mis. "mau booking", "saya mau terapi besok", "pengen coba terapi", "bisa terapi hari Minggu?"), atau saat lead sudah Hot. Daftarnya diatur di **Kata pemicu formulir booking** (satu frasa per baris). Frasa dua kata boleh disisipi kata lain ("mau terapi" juga cocok dengan "mau coba terapi"). Tidak memicu bila didahului penyangkal ("belum mau terapi", "ga jadi booking") atau berupa "mau tanya …". Bila pesannya juga berisi pertanyaan, AI menjawab dulu lalu formulir menyusul. Kosongkan daftar = formulir hanya untuk lead Hot.
 - **Saat admin memegang chat**: bot tetap diam. Bila customer menulis kalimat booking, chat diberi tanda **Perlu perhatian: Customer mau booking**. Di atas chat ada tombol **Kirim formulir booking**: bot mengirim formulir, lalu S&K dan info DP seperti biasa; setelah customer setuju S&K, chat kembali ke admin. Admin juga boleh mengurus booking secara manual. Tombol yang sama ada di Bot Tester saat mode admin disimulasikan.
 - **Syarat & Ketentuan (wajib)**: teks pendek (maks 700 karakter), tampil di bawah ringkasan booking. Tidak bisa dimatikan dan tidak bisa dikosongkan setelah diisi. Setiap perubahan menjadi versi baru; versi dan teks yang disetujui tersimpan di lead per booking. Bila belum diisi, bot langsung mengalihkan booking ke admin.
-- **Pembayaran DP**: pesan setelah customer setuju S&K (nominal, rekening, QRIS).
-- **Konfirmasi jadwal + penilaian lewat chat**: pesan yang dikirim Acesio saat jadwal dibuat. Placeholder: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}`. Jangan sebut nama terapis.
-  - Di bawahnya ditambahkan **pertanyaan nilai** dengan tombol daftar **Beri nilai**: customer tinggal menekan 1 sampai 5 (atau mengetik angkanya). Lalu bot menanyakan **kritik & saran** (boleh dibalas LEWATI) dan menutup dengan **ucapan terima kasih**. Ketiga teks itu bisa diubah.
-  - Hasilnya dikirim ke menu **Kritik & Saran** di Acesio (dicoba ulang otomatis bila Acesio sedang mati). Nilai rendah tidak dialihkan ke admin.
-  - Penilaian berlaku 24 jam. Bila customer malah bertanya hal lain, penilaian ditutup dan bot menjawab seperti biasa. Bila admin sedang menangani chat, nilai dicatat tanpa pertanyaan lanjutan.
+- **Alur booking**: customer mau booking -> bot mengirim **formulir + info DP** (tanpa balasan AI) -> customer mengisi -> **ringkasan + S&K** dengan tombol **Saya Setuju / Ubah Data** -> setelah setuju, **pesan setelah setuju S&K** dikirim dan chat diserahkan ke admin untuk mengecek pembayaran DP.
+- **Pengantar formulir** boleh berisi formulir Anda sendiri: satu kolom per baris dengan titik dua di akhir ("Nama Lengkap :", "Tanggal Pelayanan :", "Keluhan :"). Bila ada minimal 2 baris kolom, teks dikirim apa adanya (tanpa daftar kolom tambahan dari bot) dan isian customer dibaca dengan label Anda. Kolom yang tidak dikenal bot (mis. Keluhan, No WhatsApp) tetap disimpan di data lead dan tampil di ringkasan booking.
+- **Pembayaran DP**: pesan info DP (nominal, rekening, QRIS) yang dikirim bersama formulir. Bila Pengantar formulir sudah memuat info DP (kata "DP"), pesan ini tidak dikirim lagi; gambar QRIS tetap ikut.
+- **Pesan setelah setuju S&K**: dikirim setelah customer menekan Saya Setuju, lalu chat dialihkan ke admin.
+- **Konfirmasi jadwal**: pesan yang dikirim Acesio saat jadwal dibuat. Placeholder: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}`. Jangan sebut nama terapis. Tidak berisi penilaian.
+- **Penilaian di akhir percakapan**: setelah admin menekan **Selesaikan percakapan → Sudah bayar DP**, bot menunggu chat sepi **30 menit**, lalu mengirim **pertanyaan nilai** dengan tombol daftar **Beri nilai** (1 sampai 5, atau ketik angkanya). Lalu bot menanyakan **kritik & saran** (boleh dibalas LEWATI) dan menutup dengan **ucapan terima kasih**. Ketiga teks itu bisa diubah.
+  - Sekali per booking, hanya dalam 24 jam sejak pesan terakhir customer (gratis). Lewat dari itu tidak dikirim (tercatat di percakapan). Bila admin memegang chat, penilaian menunggu.
+  - Nilai langsung disimpan di lead dan dilihat di menu **Penilaian** (rata-rata, sebaran nilai 1-5, filter nilai rendah, cari nama/kritik, tautan ke percakapan). Penilaian **hanya ada di WA-AMN**, tidak dikirim ke Acesio. Nilai rendah tidak dialihkan ke admin.
+  - Daftar nilai berlaku 24 jam: customer boleh membalas hal lain dulu lalu menekan nilainya. Pertanyaan atau permintaan (mis. ganti jam) di tahap kritik dijawab seperti biasa, bukan dianggap kritik.
+  - Di Bot Tester: tombol **Simulasikan Selesaikan percakapan: Sudah bayar DP**, lalu **+1 jam**.
+
+**Bukti S&K di Acesio**: persetujuan dikirim ke Acesio bersama booking (teks S&K lengkap dan versinya, waktu setuju, cara setuju, isi balasan, ID pesan WhatsApp). Di Acesio, rincian customer menampilkan **Surat Persetujuan S&K** (PDF berkop) yang bisa diunduh. Booking tanpa S&K tidak bisa dijadwalkan di Acesio.
 
 Tombol S&K memakai pesan interaktif Watzap (gratis dalam 24 jam). Bila gagal terkirim, bot mengirim teks biasa dan customer cukup membalas SETUJU.
 
@@ -91,21 +100,11 @@ terkirim (atau koneksi Convia), pesan dikirim sebagai teks bernomor dan balasan 
 Tombol S&K (Saya Setuju / Ubah Data) dan daftar nilai 1-5 dikunci sistem; bubble tambahan tetap bisa ditambah.
 Semua pesan ini balasan dalam 24 jam setelah customer chat, jadi gratis (bukan template berbayar).
 
-## 3d. Template WhatsApp (pengingat H-1)
+## 3d. Jadwal setelah DP (SOP)
 
-WhatsApp resmi hanya mengizinkan pesan bebas dalam 24 jam sejak pesan terakhir customer. Di luar itu harus memakai **template** yang disetujui Meta (berbayar per pesan). Saat ini hanya **pengingat H-1** yang memakai template (belum didaftarkan di Watzap); konfirmasi jadwal dan Kritik & Saran tidak pernah memakai template.
+SOP: **jadwal dibuat di Acesio segera setelah DP dibayar.** Bila 1 jam setelah "Sudah bayar DP" jadwal belum dibuat, WA-AMN menandai percakapan **Perlu perhatian** dan Acesio mengirim notifikasi **Jadwal belum dibuat setelah DP** ke admin dan supervisor (sekali per booking), serta menandai pengajuan itu **Jadwal terlambat** di antrean. Konfirmasi jadwal hanya gratis dalam 24 jam sejak chat terakhir customer; lewat dari itu staf menghubungi customer manual.
 
-1. Di dashboard Watzap: **WABA Official → Templates → Template baru**, kategori **Utility**, bahasa Indonesia. Tulis isi pesan dengan variabel bernama, misalnya `{{nama}}`, `{{tanggal}}`, `{{jam}}`. Variabel tidak boleh di awal/akhir pesan, tidak boleh berdampingan, dan wajib diberi contoh. Kirim dan tunggu status **Approved**.
-2. Di WA-AMN: **Pengaturan → Notifikasi & data → Template WhatsApp**. Isi nama template persis sama, bahasa (`id`), dan variabel satu per baris, misalnya:
-   ```
-   nama={nama}
-   tanggal={tanggal}
-   jam={jam}
-   ```
-   Nilai yang tersedia: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}` `{admin}`.
-3. Simpan, lalu pakai **Kirim uji** ke nomor Anda sendiri (mengirim 1 pesan template sungguhan, berbayar).
-
-Survei kepuasan lama dan Form Pernyataan (tanda tangan) sudah dihapus. Kepuasan customer dikumpulkan lewat penilaian di chat (satu nilai 1–5 untuk pelayanan admin saat booking, plus kritik & saran), yang ikut di pesan konfirmasi jadwal. Tidak ada link form lagi.
+Pengingat booking H-1 / hari H dan template WhatsApp berbayar sudah dihapus (ditunda).
 
 ## 3e. Pendapatan lewat WhatsApp & KPI
 

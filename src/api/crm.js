@@ -3,6 +3,7 @@
 // Fungsi baru milik F1 (src/leads.js) dipanggil lewat namespace agar modul ini tetap termuat
 // walau ekspornya belum ada; bila hilang, endpoint terkait menjawab 501.
 import { sanitizeComplaint, complaintText } from '../complaint.js';
+import { scheduleFeedback } from '../feedback-ask.js';
 import { adminRevenue, captureRevenue } from '../revenue.js';
 import { createHash, randomUUID } from 'node:crypto';
 import * as store from '../store.js';
@@ -11,7 +12,9 @@ import * as L from '../leads.js';
 import * as settings from '../settings.js';
 import { getLink as getAcesioLink } from '../acesio-link.js';
 import * as events from '../events.js';
-import { agentCfg } from '../crm-agent.js';
+import { agentCfg, bookingState } from '../crm-agent.js';
+
+export { bookingState }; // dipakai tes & halaman lain lewat modul ini
 import { parseDay, parseTime, todayYmd } from '../crm-form.js';
 import { listUsers } from '../auth.js';
 
@@ -388,11 +391,19 @@ async function submitToAcesio(cur, ctx, sel = {}) {
   let lastCustomerAt = 0;
   for (const m of conv?.messages || []) if (m.by === 'customer' && m.type !== 'reaction' && m.type !== 'system') lastCustomerAt = Math.max(lastCustomerAt, m.ts || 0);
   const terms = isObj(l.termsAccepted) && (!l.bookingId || !l.termsAccepted.bookingId || l.termsAccepted.bookingId === l.bookingId) ? l.termsAccepted : null;
+  // Booking layanan wajib disertai persetujuan S&K customer (bukti untuk Surat Persetujuan S&K di Acesio).
+  if (!terms || !String(terms.text || '').trim()) {
+    return send(400, { error: 'Customer belum menyetujui S&K untuk booking ini. Kirim formulir booking ke customer (tombol "Kirim formulir booking" di percakapan) sampai customer menekan Saya Setuju.', code: 'TERMS_REQUIRED' });
+  }
   const extra = {
     ...(l.bookingId ? { booking_id: String(l.bookingId) } : {}),
     ...(l.dpPaidAt ? { dp_paid_at: new Date(l.dpPaidAt).toISOString() } : {}),
     ...(lastCustomerAt ? { last_customer_at: new Date(lastCustomerAt).toISOString() } : {}),
-    ...(terms ? { terms_version: Number(terms.version) || 1, terms_at: new Date(terms.at).toISOString(), terms_text: String(terms.text || '').slice(0, 1000), terms_summary: String(terms.summary || '').slice(0, 500) } : {}),
+    ...(terms ? {
+      terms_version: Number(terms.version) || 1, terms_at: new Date(terms.at).toISOString(), terms_text: String(terms.text || '').slice(0, 8000),
+      terms_summary: String(terms.summary || '').slice(0, 1500), terms_via: String(terms.via || '').slice(0, 20),
+      terms_answer: String(terms.answer || '').slice(0, 60), terms_wa_id: String(terms.waId || '').slice(0, 120),
+    } : {}),
   };
   const payload = {
     name: String(l.name).trim(),
@@ -502,7 +513,34 @@ export async function autoSubmitLead(id, audit = () => {}) {
  *  - 'cancelled' : tidak jadi -> tahap Lost, keterangan admin wajib dan disimpan sebagai catatan lead.
  * Pada keduanya percakapan kembali ke bot dan formulir booking direset (S&K disetujui ulang pada booking berikutnya).
  */
+/**
+ * Penilaian customer (menu Penilaian): semua lead.feedbacks, terbaru dulu.
+ * o = { rating: 1-5 | 'low' (1-2) | '', q: cari nama/nomor/kritik, page }. Penilaian hanya di WA-AMN (tidak ke Acesio).
+ */
+export const FEEDBACK_PAGE = 50;
+export function listFeedbacks(leads, { rating = '', q = '', page = 1 } = {}) {
+  const all = [];
+  for (const l of leads) {
+    for (const f of Array.isArray(l.feedbacks) ? l.feedbacks : []) {
+      const r = Number(f?.rating);
+      if (!(r >= 1 && r <= 5)) continue;
+      all.push({ leadId: l.id, name: String(l.name || l.waName || '').trim(), phone: String(l.phone || ''), rating: r, text: String(f.text || ''), at: Number(f.at) || 0, bookingId: String(f.bookingId || '') });
+    }
+  }
+  const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (const x of all) counts[x.rating] += 1;
+  const average = all.length ? Math.round((all.reduce((a, x) => a + x.rating, 0) / all.length) * 100) / 100 : null;
+  const needle = String(q || '').trim().toLowerCase();
+  const items = all.filter((x) => (rating === 'low' ? x.rating <= 2 : rating ? x.rating === Number(rating) : true)
+    && (!needle || `${x.name} ${x.phone} ${x.text}`.toLowerCase().includes(needle)))
+    .sort((a, b) => b.at - a.at);
+  const pages = Math.max(1, Math.ceil(items.length / FEEDBACK_PAGE));
+  const pg = Math.min(Math.max(1, Number(page) || 1), pages);
+  return { items: items.slice((pg - 1) * FEEDBACK_PAGE, pg * FEEDBACK_PAGE), total: items.length, page: pg, pages, counts, average, count_all: all.length, with_text: all.filter((x) => x.text).length };
+}
+
 export const CANCEL_REASONS = ['Batal booking', 'Tidak membayar DP', 'Hanya bertanya', 'Jadwal tidak cocok', 'Lainnya'];
+
 export async function finishBooking(phone, b, ctx) {
   const conv = C.get(String(phone));
   if (!conv) return { status: 404, body: { error: 'Percakapan tidak ditemukan' } };
@@ -511,9 +549,20 @@ export async function finishBooking(phone, b, ctx) {
   const who = ctx.user?.name || 'admin';
   const now = Date.now();
   const f = conv.form || null;
+  const state = bookingState(conv);
   let acesio = null;
-  if (b?.outcome === 'paid') {
-    const bookingId = f?.bookingId || randomUUID();
+  // Sudah bayar DP hanya untuk booking yang sudah disetujui S&K (mencegah booking/penilaian palsu dari chat biasa).
+  if (b?.outcome === 'paid' && state !== 'agreed') {
+    return { status: 409, body: { error: 'Belum ada booking yang disetujui S&K di percakapan ini. Kirim formulir booking dulu, atau pilih Selesai untuk mengembalikan chat ke bot.', code: 'NO_BOOKING' } };
+  }
+  if (b?.outcome === 'cancelled' && state === 'none') {
+    return { status: 409, body: { error: 'Tidak ada booking yang sedang berjalan. Pilih Selesai untuk mengembalikan chat ke bot.', code: 'NO_BOOKING' } };
+  }
+  if (b?.outcome === 'done') {
+    // Chat biasa: kembali ke bot tanpa mengubah lead, tanpa Acesio, tanpa penilaian baru.
+    C.addMessage(conv, 'system', `${who} menyelesaikan percakapan: kembali ke bot.`);
+  } else if (b?.outcome === 'paid') {
+    const bookingId = f.bookingId;
     const patch = {
       status: 'Hot Leads', hotStage: 'Won', hotCandidate: null, statusManual: true, bookingId, dpPaidAt: now,
       bookingOutcome: { outcome: 'paid', at: now, by: who, bookingId },
@@ -521,7 +570,8 @@ export async function finishBooking(phone, b, ctx) {
     if (!lead.wonAt || lead.bookingId !== bookingId) patch.wonAt = now;
     if (lead.acesioBookingId !== bookingId) Object.assign(patch, { acesioStatus: null, acesioReplayed: false, acesioLastError: null, acesioDecision: null, acesioDecisionAt: null, acesioSchedule: null, acesioAuto: true, acesioAutoTries: 0 });
     store.update(lead.id, patch);
-    C.addMessage(conv, 'system', `${who} menyelesaikan percakapan: DP sudah dibayar. Customer menjadi Calon Customer dan diajukan ke Acesio untuk dijadwalkan.`);
+    C.addMessage(conv, 'system', `${who} menyelesaikan percakapan: DP sudah dibayar. Customer menjadi Calon Customer dan diajukan ke Acesio untuk dijadwalkan. Penilaian dikirim ke customer setelah chat sepi 30 menit.`);
+    scheduleFeedback(conv, { bookingId, now });
   } else if (b?.outcome === 'cancelled') {
     const reason = String(b.reason ?? '').trim();
     const note = String(b.note ?? '').trim().slice(0, 1000);
@@ -535,7 +585,9 @@ export async function finishBooking(phone, b, ctx) {
       notes: notes.length >= MAX_NOTES ? notes : [...notes, entry],
     });
     C.addMessage(conv, 'system', `${who} menyelesaikan percakapan: tidak jadi (${reason}).`);
-  } else return { status: 400, body: { error: "outcome harus 'paid' atau 'cancelled'" } };
+    // Penilaian booking sebelumnya (sudah bayar) tetap dikirim; hanya penilaian booking yang batal ini yang dibatalkan.
+    if (conv.feedbackPending && (!f?.bookingId || conv.feedbackPending.bookingId === f.bookingId)) conv.feedbackPending = null;
+  } else return { status: 400, body: { error: "outcome harus 'paid', 'cancelled', atau 'done'" } };
   conv.form = null;
   conv.mode = 'bot';
   conv.botStartedAt = now;
@@ -619,6 +671,13 @@ export async function handle(req, res, url, ctx) {
         assignees: assigneeNames(), myTasks: myOpenTasks(ctx.user?.name),
       });
       return true;
+    }
+
+    if (p === '/api/leads/feedbacks') {
+      if (m !== 'GET') return notAllowed();
+      const rating = url.searchParams.get('rating') || '';
+      if (rating && !['1', '2', '3', '4', '5', 'low'].includes(rating)) return fail(400, 'Filter nilai tidak valid (1-5 atau low)');
+      return send(200, listFeedbacks(store.all(), { rating, q: (url.searchParams.get('q') || '').slice(0, 100), page: url.searchParams.get('page') }));
     }
 
     if (p === '/api/leads/stats') {

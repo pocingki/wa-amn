@@ -127,7 +127,7 @@ export function createWatzapProvider({ apiKey, webhookToken, baseUrl, host = '',
 
   const init = () => (ready ||= build().catch((e) => { ready = null; throw e; }));
 
-  // Template resmi (di luar 24 jam): pengingat H-1, form pernyataan, kritik & saran. Dikirim langsung lewat API (tanpa simulasi mengetik).
+  // Template resmi (di luar 24 jam). Belum dipakai fitur mana pun (pengingat H-1 ditunda); disimpan untuk fitur berikutnya.
   async function providerSendTemplate(jid, name, language, parameter) {
     await init();
     const res = await api.sendTemplate(phoneFromJid(jid), name, language, parameter);

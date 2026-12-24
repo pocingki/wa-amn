@@ -24,13 +24,12 @@ test('QRIS: unggah PNG, muncul di status, bukan berkas publik, hapus', () => {
   assert.equal(brand.status().qris, null);
 });
 
-test('Pengaturan: info DP, rekening, jam pengingat dibersihkan; follow up DP lama dibuang; S&K berversi dan wajib', () => {
-  const s = settings.update({ crmAgent: { dpAmount: 'Rp 150.000', bankAccounts: 'BCA 111\nBRI 222', reminderH1Time: '25:00', reminderH0Time: '06:30', followUpDelaysMinutes: [60, 999], followUpMessages: ['a', 'b'], remindersEnabled: false } });
+test('Pengaturan: info DP, rekening dibersihkan; follow up DP dan pengingat lama dibuang; S&K berversi dan wajib', () => {
+  const s = settings.update({ crmAgent: { dpAmount: 'Rp 150.000', bankAccounts: 'BCA 111\nBRI 222', reminderH1Time: '25:00', reminderH0Message: 'x', followUpDelaysMinutes: [60, 999], followUpMessages: ['a', 'b'], remindersEnabled: false } });
   const a = s.crmAgent;
   assert.equal(a.dpAmount, 'Rp 150.000'); assert.equal(a.bankAccounts, 'BCA 111\nBRI 222');
-  assert.equal(a.reminderH1Time, '09:00', 'jam tidak valid kembali ke bawaan'); assert.equal(a.reminderH0Time, '06:30');
+  for (const k of ['reminderH1Time', 'reminderH0Time', 'reminderH0Message', 'remindersEnabled']) assert.equal(a[k], undefined, `${k} dibuang`);
   assert.equal(a.followUpMessages, undefined); assert.equal(a.proofMessage, undefined);
-  assert.equal(a.remindersEnabled, false);
   assert.match(a.dpMessage, /BRI : 112101000674567/, 'pesan DP bawaan dari klinik');
   const v1 = settings.update({ crmAgent: { termsText: '1. DP hangus' } }).crmAgent;
   assert.equal(v1.termsText, '1. DP hangus');

@@ -77,14 +77,14 @@ test('DP: info rekening + gambar QRIS terkirim; QRIS tidak bisa dikirim (Convia/
     const t = mk(slots);
     t.d.settings = { get: () => ({ ...S, crmAgent: { ...S.crmAgent, askBooking: false, bankAccounts: 'BCA 123 a.n. Klinik', dpAmount: 'Rp 100.000', dpMessage: 'Bayar DP{nominal}.\n{rekening}' } }) };
     t.d.qris = () => true; t.d.sendQris = sendQris;
-    await processIncoming(M('mau booking'), t.d);
-    await processIncoming(M('Saya Setuju'), t.d); // info DP (+ QRIS) dikirim setelah S&K disetujui
+    await processIncoming(M('mau booking'), t.d); // info DP (+ QRIS) dikirim bersama formulir
     return t;
   };
   let sentImg = 0;
   const ok = await run(async () => { sentImg++; return { waId: 'q' }; });
   assert.equal(sentImg, 1);
-  assert.match(ok.sent.at(-1), /Rp 100\.000/); assert.match(ok.sent.at(-1), /BCA 123/);
+  const dp = ok.sent.find((x) => /Rp 100\.000/.test(x));
+  assert.ok(dp, 'info DP terkirim bersama formulir'); assert.match(dp, /BCA 123/);
   assert.doesNotMatch(String(ok.d.convs.get('6281').attentionReason), /QRIS/);
   const bad = await run(async () => { const e = new Error('x'); e.code = 'NOT_SUPPORTED'; throw e; });
   assert.equal(bad.d.convs.get('6281').needsAttention, true);

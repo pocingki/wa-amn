@@ -192,6 +192,24 @@ test('resendMessage menerapkan efek keluaran; NOT_FAILED', async () => {
   assert.equal(r.conv.needsAttention, false);
   await assert.rejects(() => resendMessage(r.conv, failed.id, t.d.send, t.d), { code: 'NOT_FAILED' });
 });
+
+test('kirim ulang "Beri nilai" yang gagal: daftar 1-5 penilaian (bukan menu biasa); daftar gagal -> teks "balas angka"', async () => {
+  const { RATING_ROWS } = await import('../src/feedback-chat.js');
+  const t = mk({});
+  const r = await processIncoming(M(), t.d);
+  const conv = r.conv;
+  const m = t.d.convs.addMessage(conv, 'bot', 'Bagaimana pelayanan kami?', Date.now());
+  Object.assign(m, { type: 'text', status: 'failed', replyKind: 'rating_ask', list: RATING_ROWS.map((x) => x.title), listButton: 'Beri nilai' });
+  let sent = null;
+  t.d.sendList = async (jid, body, btn, rows) => ((sent = rows), { waId: 'L1' });
+  await resendMessage(conv, m.id, t.d.send, t.d);
+  assert.deepEqual(sent.map((x) => x.id), RATING_ROWS.map((x) => x.id));
+  const m2 = t.d.convs.addMessage(conv, 'bot', 'Bagaimana pelayanan kami?', Date.now());
+  Object.assign(m2, { type: 'text', status: 'failed', replyKind: 'rating_ask', list: RATING_ROWS.map((x) => x.title), listButton: 'Beri nilai' });
+  t.d.sendList = async () => { throw new Error('tidak didukung'); };
+  await resendMessage(conv, m2.id, t.d.send, t.d);
+  assert.match(m2.text, /Balas angka \*1\* sampai \*5\*/);
+});
 // ---------- AI di pipeline (MOCK: bukan bukti berhasil dengan penyedia AI nyata) ----------
 const SAI = {
   ...S, requiredFields: [], fallbackMessage: 'Diteruskan ke admin ya.',

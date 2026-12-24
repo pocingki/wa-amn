@@ -99,7 +99,7 @@ Instruksi audit menyebut Laravel, Filament, Next.js, Baileys, Supabase, dan Ngin
 | Verifikasi profil + pilih field sebelum approval | **Tidak ada** | — | **FAIL** | `src/api/crm.js:293-345` |
 | Dashboard statistik (default harian, tz) | Ada (`period=day`, tz Asia/Jakarta) | Unit | **PASS** | `src/api/crm.js:486-491`, `test/crm-api.test.js` |
 | Statistik per admin | Tidak ada (tidak ada penugasan) | — | **FAIL** | — |
-| Follow-up CRM & pengingat (24 jam) | Ada | Unit | **PASS** | `src/crm-followup.js`, `test/crm-reminder.test.js` |
+| Follow-up CRM & pengingat (24 jam) | Dihapus | - | - | Pengingat H-1/hari H dan template Watzap dihapus (ditunda) |
 | Backup | Snapshot per jam di `DATA_DIR/backups` | Unit | **PARTIAL** | `src/db.js:422-431` |
 | Retensi / hak hapus | Ada | Unit | **PASS** | `src/retention.js`, `test/data-retensi.test.js` |
 

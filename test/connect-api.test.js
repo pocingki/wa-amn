@@ -201,25 +201,12 @@ test('konfirmasi jadwal: isi pesan diisi dari vars; tanggal ditulis lengkap; bar
   assert.doesNotMatch(kindText('scheduleConfirm', { nama: 'A', tanggal: '2026-12-24', jam: '10:00' }, {}), /kritik|link/i);
 });
 
-test('konfirmasi jadwal + nilai: satu pesan daftar "Beri nilai" 1-5; daftar gagal -> teks "balas angka"; pesan panjang dipisah', async () => {
+test('pesan aplikasi: satu pesan teks apa adanya (tanpa daftar Beri nilai)', async () => {
   const { deliver } = await import('../src/api/v1.js');
   const log = [];
-  const send = async (j, t) => (log.push(['text', t]), { waId: 't' + log.length });
-  const sendList = async (j, body, btn, rows) => (log.push(['list', body, btn, rows.map((r) => r.title)]), { waId: 'l' + log.length });
-  let r = await deliver({ jid: 'x', text: 'Jadwal dibuat.', rate: 'Beri nilai ya.', send, sendList });
-  assert.equal(r.via, 'list');
-  assert.deepEqual(log[0], ['list', 'Jadwal dibuat.\n\nBeri nilai ya.', 'Beri nilai', ['5 - Sangat puas', '4 - Puas', '3 - Cukup', '2 - Kurang puas', '1 - Sangat tidak puas']]);
-  log.length = 0;
-  r = await deliver({ jid: 'x', text: 'Jadwal dibuat.', rate: 'Beri nilai ya.', send, sendList: async () => { throw new Error('tidak didukung'); } });
-  assert.equal(r.via, 'text');
-  assert.match(log[0][1], /Balas angka \*1\* sampai \*5\*/);
-  log.length = 0;
-  r = await deliver({ jid: 'x', text: 'x'.repeat(1100), rate: 'Beri nilai ya.', send, sendList });
-  assert.deepEqual(log.map((x) => x[0]), ['text', 'list']);
-  assert.equal(r.waId, 't1');
-  log.length = 0;
-  r = await deliver({ jid: 'x', text: 'Biasa', send, sendList });
-  assert.deepEqual(log.map((x) => x[0]), ['text']);
+  const r = await deliver({ jid: 'x', text: 'Jadwal dibuat.', send: async (j, t) => (log.push(t), { waId: 't1' }) });
+  assert.deepEqual(log, ['Jadwal dibuat.']);
+  assert.deepEqual(r, { waId: 't1', via: 'text', stored: 'Jadwal dibuat.' });
 });
 
 test('pesan: kontak diblokir ditolak dan batas harian per kunci ditegakkan', async () => {

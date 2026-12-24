@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+const SK_OK = { version: 1, text: 'DP tidak dapat dikembalikan.', summary: '', at: Date.UTC(2026, 0, 1), via: 'tombol' }; // booking ke Acesio wajib S&K
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-link-'));
 process.env.KEYWORDS_FILE = path.join(process.env.DATA_DIR, 'keywords.test.json');
@@ -78,7 +79,7 @@ test('tes sambungan memakai alamat/kunci tersimpan; kunci salah ditolak dengan p
 test('send-to-acesio memakai alamat dan kunci dari dashboard (tanpa env)', async () => {
   for (const l of [...store.all()]) store.remove(l.id);
   const lead = store.add({
-    phone: '628111222333', name: 'Rina', platform: 'Instagram', keyword: 'harga', status: 'Hot Leads', hotStage: 'Won', dataType: 'New',
+    termsAccepted: SK_OK, phone: '628111222333', name: 'Rina', platform: 'Instagram', keyword: 'harga', status: 'Hot Leads', hotStage: 'Won', dataType: 'New',
     referensi: 'Instagram', createdAt: Date.now(), lastMessageAt: Date.now(),
   });
   seen.length = 0;

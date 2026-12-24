@@ -10,8 +10,8 @@ import { processIncoming, makeRealAi, startBookingForm } from './bot-pipeline.js
 import { setMode, remainingMs, adminReturnMs } from './bot-plan.js';
 import { kindText, deliver, scheduleExtras } from './api/v1.js';
 import { sendExtraParts, numberedText, rememberChoice } from './bubbles.js';
-import { agentCfg } from './crm-agent.js';
-import { feedbackTexts, startFeedback, RATING_ROWS, RATING_BUTTON } from './feedback-chat.js';
+import { agentCfg, bookingState } from './crm-agent.js';
+import { scheduleFeedback, feedbackDue, sendFeedbackAsk } from './feedback-ask.js';
 import * as brandMod from './brand.js';
 
 // Formulir Acesio di tester: nomor uji dianggap customer baru (semua data diri ditanyakan); Acesio tidak dihubungi.
@@ -153,8 +153,16 @@ export function createTester(over = {}) {
       setMode(t.convs.get(phone), mode, tnow(t));
       return status(t, settings.get());
     },
-    testerAdvance(phone, hours) {
-      T(phone).offset += hours * 3600000;
+    async testerAdvance(phone, hours) {
+      const t = T(phone);
+      t.offset += hours * 3600000;
+      // Penjaga penilaian akhir percakapan (di server asli berjalan tiap menit).
+      const S = settings.get(), conv = t.convs.get(phone);
+      if (S.botEnabled && agentCfg(S).enabled) {
+        const due = feedbackDue(conv, tnow(t));
+        if (due === 'send') await sendFeedbackAsk(conv, S, { send: t.deps.send, sendList: t.deps.sendList, addMessage: t.convs.addMessage, now: () => tnow(t) }).catch(() => {});
+        else if (due === 'expired') { conv.feedbackPending = null; t.convs.addMessage(conv, 'system', 'Penilaian tidak dikirim: jendela 24 jam WhatsApp sudah lewat.', tnow(t)); }
+      }
       return this.testerView(phone);
     },
     /** Setara tombol "Transaksi selesai" di CRM: menutup siklus transaksi terbuka milik lead virtual nomor ini. */
@@ -165,10 +173,6 @@ export function createTester(over = {}) {
       Object.assign(t.lead, markDone(t.lead, tnow(t)));
       return this.testerView(phone);
     },
-    /**
-     * Setara Acesio membuat jadwal untuk Calon Customer: pesan konfirmasi jadwal + daftar "Beri nilai" (1-5),
-     * lewat jalur kirim yang sama dengan /api/v1/messages. Balasan customer berikutnya masuk alur penilaian.
-     */
     /** Setara tombol "Kirim formulir booking" di halaman Percakapan (chat sedang dipegang admin). */
     async testerBookingForm(phone) {
       const t = T(phone), c = t.convs.get(phone);
@@ -176,17 +180,27 @@ export function createTester(over = {}) {
       await startBookingForm(c, t.deps, { by: 'Admin (uji)' });
       return this.testerView(phone);
     },
+    /** Setara "Selesaikan percakapan" -> Sudah bayar DP: chat kembali ke bot, penilaian dikirim setelah chat sepi 30 menit. */
+    testerFinishPaid(phone) {
+      const t = T(phone), conv = t.convs.get(phone);
+      // Sama dengan aslinya: Sudah bayar DP hanya untuk booking yang sudah disetujui S&K.
+      if (bookingState(conv) !== 'agreed') throw Object.assign(new Error('Belum ada booking yang disetujui S&K. Jalankan formulir booking sampai customer menekan Saya Setuju dulu.'), { code: 'NO_BOOKING' });
+      const bookingId = conv.form.bookingId;
+      t.convs.addMessage(conv, 'system', 'Admin (uji) menyelesaikan percakapan: DP sudah dibayar. Penilaian dikirim ke customer setelah chat sepi 30 menit (majukan waktu +1 jam untuk melihatnya).', tnow(t));
+      Object.assign(conv, { form: null, mode: 'bot', botStartedAt: tnow(t), needsAttention: false, attentionReason: null, attentionAt: null });
+      if (t.lead) Object.assign(t.lead, { hotStage: 'Won', bookingId });
+      scheduleFeedback(conv, { bookingId, now: tnow(t) });
+      return this.testerView(phone);
+    },
+    /** Setara Acesio membuat jadwal: pesan konfirmasi jadwal (tanpa penilaian). */
     async testerScheduleConfirm(phone, { tanggal, jam = '10:00', layanan = '' } = {}) {
       const t = T(phone), S = settings.get(), conv = t.convs.get(phone);
       const day = tanggal || new Date(tnow(t) + 86400000 + 7 * 3600000).toISOString().slice(0, 10);
       const nama = conv.form?.values?.name || t.lead?.name || '';
       const text = kindText('scheduleConfirm', { nama, tanggal: day, jam, layanan }, S);
-      const rate = feedbackTexts(agentCfg(S)).ratingQuestion;
-      const r = await deliver({ jid: conv.jid, text, rate, send: t.deps.send, sendList: t.deps.sendList });
+      const r = await deliver({ jid: conv.jid, text, send: t.deps.send });
       const m = t.convs.addMessage(conv, 'bot', r.stored, tnow(t));
-      Object.assign(m, { type: 'text', status: 'sent', waId: r.waId, replyKind: 'schedule_confirm', sender: 'app:acesio' }, r.via === 'list' ? { list: RATING_ROWS.map((x) => x.title), listButton: RATING_BUTTON } : {});
-      conv.choices = null;
-      startFeedback(conv, { ref: 'uji' + seq, bookingId: t.lead?.bookingId, now: tnow(t) });
+      Object.assign(m, { type: 'text', status: 'sent', waId: r.waId, replyKind: 'schedule_confirm', sender: 'app:acesio' });
       const extra = [];
       await sendExtraParts({
         jid: conv.jid, parts: scheduleExtras({ nama, tanggal: day, jam, layanan }, S), send: t.deps.send, sendButtons: t.deps.sendButtons, sendList: t.deps.sendList,
@@ -210,3 +224,4 @@ const def = createTester();
 export const { testerView, testerSend, testerReset, testerMode, testerAdvance, testerPhoneReply, testerTransactionDone } = def;
 export const testerScheduleConfirm = (...a) => def.testerScheduleConfirm(...a);
 export const testerBookingForm = (...a) => def.testerBookingForm(...a);
+export const testerFinishPaid = (...a) => def.testerFinishPaid(...a);

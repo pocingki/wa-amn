@@ -27,13 +27,36 @@ const ALIASES = {
   occupation: ['pekerjaan', 'profesi', 'kerja'],
   domicile: ['domisili', 'alamat', 'kota', 'tinggal'],
   booking_services: ['layanan', 'jenis layanan', 'treatment', 'terapi'],
-  booking_day: ['tanggal booking', 'tgl booking', 'tanggal', 'tgl', 'hari'],
-  booking_time: ['jam booking', 'jam', 'waktu', 'pukul'],
+  booking_day: ['tanggal booking', 'tgl booking', 'tanggal pelayanan', 'tgl pelayanan', 'tanggal kunjungan', 'tanggal terapi', 'tanggal', 'tgl', 'hari'],
+  booking_time: ['jam booking', 'waktu pelayanan', 'jam pelayanan', 'waktu kunjungan', 'jam terapi', 'waktu booking', 'jam', 'waktu', 'pukul'],
   referensi: ['tahu kami dari mana', 'referensi', 'tau dari mana', 'tahu dari mana', 'sumber'],
 };
 const norm = (s) => String(s ?? '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
 const LABELS = Object.entries(ALIASES).flatMap(([id, list]) => list.map((a) => [a, id])).sort((a, b) => b[0].length - a[0].length);
 const labelToId = (raw) => LABELS.find(([a]) => a === norm(raw))?.[1] || null;
+
+// Nilai contoh di template ("+62", "(Fisio/Sport Massage)", "-") bukan isian customer.
+const blankish = (v) => !String(v ?? '').replace(/\(.*?\)/g, '').replace(/^[\s+\-_.]*(62)?[\s\-_.]*$/, '').trim();
+
+/**
+ * Formulir buatan admin di teks pengantar: baris "Label :" dengan isian kosong (atau contoh seperti "+62").
+ * Kembalikan { ids:[kolom yang dikenali], extras:[label lain, mis. "Keluhan"], lines:[baris kolom] } bila ada
+ * minimal 2 baris kolom; selain itu null (pengantar biasa -> daftar kolom bawaan ditambahkan bot).
+ */
+export function templateFields(intro) {
+  const ids = [], extras = [], lines = [];
+  for (const raw of String(intro ?? '').split(/\r?\n/)) {
+    const m = /^\s*[*_~]*([A-Za-z][^:\n]{0,40}?)[*_~]*\s*:\s*(.*)$/.exec(raw);
+    if (!m || !blankish(m[2])) continue;
+    const label = m[1].replace(/\s+/g, ' ').trim();
+    if (label.split(' ').length > 4) continue; // kalimat pengantar ("Mohon isi data berikut:"), bukan kolom
+    const id = labelToId(label);
+    if (id && !ids.includes(id)) ids.push(id);
+    else if (!id && norm(label) && !extras.some((e) => norm(e) === norm(label))) extras.push(label);
+    lines.push(raw.trim());
+  }
+  return lines.length >= 2 ? { ids, extras, lines } : null;
+}
 
 const MONTHS = { januari: 1, jan: 1, februari: 2, feb: 2, maret: 3, mar: 3, april: 4, apr: 4, mei: 5, juni: 6, jun: 6, juli: 7, jul: 7, agustus: 8, agu: 8, agt: 8, september: 9, sep: 9, sept: 9, oktober: 10, okt: 10, november: 11, nov: 11, desember: 12, des: 12 };
 const pad = (n) => String(n).padStart(2, '0');
@@ -148,7 +171,8 @@ export function validate(id, raw, now = Date.now(), ctx = {}) {
  */
 export function parseReply(text, missing, now = Date.now(), ctx = {}) {
   const want = new Set(missing.filter((id) => BY_ID[id]));
-  const out = { values: {}, errors: {}, touched: false };
+  const out = { values: {}, errors: {}, touched: false, extra: {} };
+  const extraOf = (raw) => (ctx.extras || []).find((e) => norm(e) === norm(raw)) || null;
   const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const take = (id, raw) => {
     if (!want.has(id) || id in out.values) return;
@@ -160,7 +184,9 @@ export function parseReply(text, missing, now = Date.now(), ctx = {}) {
   for (const line of lines) {
     const m = /^([^:=]{2,60}?)\s*[:=]\s*(.+)$/.exec(line) || /^([^:=]{2,40}?)\s+[-–]\s+(.+)$/.exec(line);
     const id = m && labelToId(m[1]);
-    if (id) { labelled++; take(id, m[2]); }
+    if (id) { labelled++; take(id, m[2]); continue; }
+    const ex = m && extraOf(m[1]);
+    if (ex) { labelled++; if (!blankish(m[2])) { out.extra[ex] = oneLine(m[2], 300); out.touched = true; } }
   }
   if (labelled) return out;
   const list = [...want];

@@ -105,7 +105,7 @@ test('pipeline: tanpa pengaturan bubble perilaku lama tetap; bubble tambahan DP 
   assert.equal(parts[1].text, 'Nominal sebesar Rp 50.000, kirim bukti ya {nama}');
 });
 
-test('konfirmasi jadwal: bubble tambahan diisi variabel jadwal dan dikirim setelah daftar nilai', async () => {
+test('konfirmasi jadwal: bubble tambahan diisi variabel jadwal dan dikirim setelah pesan konfirmasi', async () => {
   const S = { ...S0, bubbles: cleanBubbles({ schedule: { extra: [{ text: 'Sampai jumpa {tanggal} jam {jam}, {nama}!', choice: { type: 'buttons', options: ['Lihat lokasi'] } }] } }) };
   const parts = scheduleExtras({ nama: 'Budi', tanggal: '2026-12-25', jam: '10:00' }, S);
   assert.equal(parts[0].text, 'Sampai jumpa Jumat, 25 Desember 2026 jam 10:00, Budi!');
@@ -114,8 +114,7 @@ test('konfirmasi jadwal: bubble tambahan diisi variabel jadwal dan dikirim setel
   const s = await T.testerScheduleConfirm(ph, { tanggal: '2026-12-25', jam: '10:00' });
   assert.equal(s.extra.length, 1);
   assert.deepEqual(s.extra[0].buttons, ['Lihat lokasi']);
-  const r = await T.testerSend(ph, '5 - Sangat puas'); // nilai tetap diterima
-  assert.match(r.replies[0].text, /kritik atau saran/);
+  assert.equal(s.message.list, undefined, 'konfirmasi jadwal tanpa daftar nilai');
 
   const got = [];
   const n = await sendExtraParts({ jid: 'j', parts: [{ text: 'a', choice: null }, { text: 'b', choice: null }], send: async (j, t) => { if (t === 'b') throw new Error('x'); return { waId: t }; }, store: (x, p) => got.push([p.text, !!x]) });

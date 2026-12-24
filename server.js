@@ -497,31 +497,34 @@ if (process.env.DISABLE_INACTIVE_CHECK !== '1') {
   setInterval(runInactive, 3600_000).unref();
 }
 
-// Follow up DP otomatis (agen CRM). Mati bila agen CRM tidak diaktifkan di Pengaturan.
-let followUps = null;
-async function startFollowUps() {
-  if (process.env.DISABLE_WA === '1' || !waMod?.sendText) return;
+// Ajukan ulang otomatis + sinkron keputusan Acesio (terima/tolak). Tidak bergantung pada koneksi WhatsApp.
+// Penilaian di akhir percakapan booking (setelah chat sepi 30 menit): diperiksa tiap menit.
+async function startFeedbackAsks() {
+  if (process.env.NODE_ENV === 'test') return;
   try {
-    const [{ createRunner }, convs, leads, settings, events] = await Promise.all([
-      import('./src/crm-followup.js'), import('./src/conversations.js'), import('./src/store.js'),
-      import('./src/settings.js'), import('./src/events.js'),
-    ]);
-    followUps = createRunner({
-      convs, getSettings: settings.get, send: (jid, text) => waMod.sendText(jid, text), emit: events.emit,
-      sendTemplate: (jid, name, lang, param) => waMod.sendTemplate(jid, name, lang, param),
-      findLead: (c) => (c.phone && leads.findByPhone(c.phone)) || (c.lid && leads.findByLid?.(c.lid)) || null,
-      log: (...a) => console.warn('[follow-up]', ...a),
-    });
-    followUps.start();
-  } catch (e) { console.error('[follow-up] tidak aktif:', e?.name || 'galat'); }
+    const [{ runFeedbackAsks }, C, settings, wa, { emit }] = await Promise.all([
+      import('./src/feedback-ask.js'), import('./src/conversations.js'), import('./src/settings.js'), import('./src/whatsapp.js'), import('./src/events.js')]);
+    let busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        await runFeedbackAsks({
+          list: () => C.list().map((r) => C.get(r.phone)).filter(Boolean), settings: () => settings.get(),
+          send: wa.sendText, sendList: wa.sendList, addMessage: C.addMessage, save: (c) => C.save(c), emit, now: Date.now,
+          log: (...a) => console.warn('[penilaian]', ...a),
+        });
+      } catch (e) { console.warn('[penilaian] putaran gagal:', e?.name || 'galat'); } finally { busy = false; }
+    };
+    setInterval(tick, 60_000).unref?.();
+  } catch (e) { console.error('[penilaian] tidak aktif:', e?.name || 'galat'); }
 }
 
-// Ajukan ulang otomatis + sinkron keputusan Acesio (terima/tolak). Tidak bergantung pada koneksi WhatsApp.
 async function startAcesioSync() {
   if (process.env.NODE_ENV === 'test') return;
   try {
     const [{ createSync }, crmApi, acesioBooking] = await Promise.all([import('./src/acesio-sync.js'), import('./src/api/crm.js'), import('./src/acesio-booking.js')]);
-    createSync({ ...crmApi.syncDeps(), statuses: (ids) => acesioBooking.fetchStatuses(ids), postFeedback: (b) => acesioBooking.postFeedback(b), log: (...a) => console.warn('[acesio-sync]', ...a) }).start();
+    createSync({ ...crmApi.syncDeps(), statuses: (ids) => acesioBooking.fetchStatuses(ids), log: (...a) => console.warn('[acesio-sync]', ...a) }).start();
   } catch (e) { console.error('[acesio-sync] tidak aktif:', e?.name || 'galat'); }
 }
 
@@ -531,6 +534,6 @@ server.listen(PORT, BIND_HOST, () => {
   console.log(`Dashboard jalan di http://${shown}:${PORT}${process.env.CLIENT_ID ? ` (client: ${process.env.CLIENT_ID})` : ''} (mendengarkan ${BIND_HOST})`);
   waMod?.start?.().catch(console.error);
   connect.start();
-  startFollowUps();
   startAcesioSync();
+  startFeedbackAsks();
 });

@@ -11,7 +11,6 @@ import { emit } from '../events.js';
 import * as retention from '../retention.js';
 import * as visits from '../patient-visits.js';
 import { agentCfg } from '../crm-agent.js';
-import { feedbackTexts, textFallback, startFeedback, RATING_ROWS, RATING_BUTTON } from '../feedback-chat.js';
 import { partsOf, sendExtraParts, numberedText, rememberChoice } from '../bubbles.js';
 
 // Jenis pesan bawaan yang teksnya diatur di Pengaturan WA-AMN (bukan dikirim aplikasi). Hanya pesan biasa dalam
@@ -119,10 +118,8 @@ async function sendMessage(ctx, b) {
   if (!isObj(b)) return bad('Body harus berupa objek JSON');
   const phone = normPhone(b.phone);
   if (!phone) return bad('Nomor tidak valid (8-15 digit)');
-  // kind (opsional): pesan bawaan WA-AMN. scheduleConfirm = konfirmasi jadwal + penilaian lewat chat; teks dari
-  // Pengaturan > Agen CRM, diisi dari vars ({nama} {tanggal} {jam} {layanan}). vars.ref = id jadwal di Acesio:
-  // bila ada, pertanyaan nilai ikut dengan daftar pilihan "Beri nilai" (1-5) dan bot menunggu jawabannya.
-  // Tanpa kind: `text` apa adanya.
+  // kind (opsional): pesan bawaan WA-AMN. scheduleConfirm = konfirmasi jadwal; teks dari Pengaturan > Agen CRM,
+  // diisi dari vars ({nama} {tanggal} {jam} {layanan}). Tanpa kind: `text` apa adanya.
   const kind = b.kind == null || b.kind === '' ? null : String(b.kind);
   if (kind && !APP_KINDS.includes(kind)) return bad(`kind harus salah satu dari: ${APP_KINDS.join(', ')}`);
   const vars = {};
@@ -144,16 +141,14 @@ async function sendMessage(ctx, b) {
     connect.refundMessageQuota(ctx.app.id);
     return { status: 409, body: { error: 'Customer belum chat dalam 24 jam terakhir: pesan gratis tidak bisa dikirim. Hubungi customer secara manual.', code: 'WINDOW_CLOSED', last_customer_at: last ? new Date(last).toISOString() : null } };
   }
-  // Penilaian: satu pesan daftar (konfirmasi + pertanyaan) bila muat 1024 karakter, selain itu teks lalu daftar.
-  const rate = kind === 'scheduleConfirm' && /^[A-Za-z0-9_-]{1,40}$/.test(vars.ref || '') ? feedbackTexts(agentCfg(S0)).ratingQuestion : '';
   let via = 'text';
-  let stored = rate ? `${text}\n\n${rate}` : text;
+  let stored = text;
   let waId;
   if (dry) waId = `dry-${randomUUID().slice(0, 8)}`;
   else {
     try {
       const wa = ctx.sendText ? null : await import('../whatsapp.js');
-      ({ waId, via, stored } = await deliver({ jid, text, rate, send: ctx.sendText || wa.sendText, sendList: ctx.sendText ? ctx.sendList : wa.sendList }));
+      ({ waId, via, stored } = await deliver({ jid, text, send: ctx.sendText || wa.sendText }));
     } catch (e) {
       if (e?.code === 'WINDOW_CLOSED') {
         connect.refundMessageQuota(ctx.app.id);
@@ -172,8 +167,7 @@ async function sendMessage(ctx, b) {
   }
   if (!conv) conv = C.getOrCreate(phone, jid, String(b.name ?? '').trim().slice(0, 100)).conv;
   const m = C.addMessage(conv, 'bot', stored, Date.now());
-  Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: rate ? 'schedule_confirm' : 'app', sender: `app:${ctx.app.name}` }, via === 'list' ? { list: RATING_ROWS.map((r) => r.title), listButton: RATING_BUTTON } : {});
-  if (rate) { conv.choices = null; startFeedback(conv, { ref: vars.ref, bookingId: lead?.bookingId, now: Date.now() }); }
+  Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: kind === 'scheduleConfirm' ? 'schedule_confirm' : 'app', sender: `app:${ctx.app.name}` });
   if (kind === 'scheduleConfirm') {
     // Bubble tambahan dari Pengaturan (setelah pesan konfirmasi). Gagal kirim tidak menggagalkan respons ini.
     const wa = dry || ctx.sendText ? null : await import('../whatsapp.js');
@@ -188,28 +182,12 @@ async function sendMessage(ctx, b) {
 }
 
 /**
- * Kirim pesan; bila ada pertanyaan nilai (rate), sertakan daftar pilihan "Beri nilai" 1-5.
- * Satu pesan daftar bila muat 1024 karakter, selain itu teks lalu daftar. Daftar gagal -> teks + "balas angka 1-5".
- * Gagal mengirim pesan utama dilempar ke pemanggil. -> { waId, via: 'text'|'list', stored }
+ * Kirim satu pesan teks. Penilaian tidak lagi ikut di pesan aplikasi (ditanyakan di akhir percakapan booking).
+ * Gagal mengirim dilempar ke pemanggil. -> { waId, via: 'text', stored }
  */
-export async function deliver({ jid, text, rate = '', send, sendList = null }) {
-  if (!rate) { const r = await send(jid, text); return { waId: r?.waId, via: 'text', stored: text }; }
-  const list = async (body) => {
-    if (typeof sendList !== 'function') return null;
-    try { return (await sendList(jid, body, RATING_BUTTON, RATING_ROWS)) || {}; } catch { return null; }
-  };
-  const combined = `${text}\n\n${rate}`;
-  const fallback = `${text}\n\n${textFallback(rate)}`;
-  if (combined.length <= 1024) {
-    const r = await list(combined);
-    if (r) return { waId: r.waId, via: 'list', stored: combined };
-    const t = await send(jid, fallback);
-    return { waId: t?.waId, via: 'text', stored: fallback };
-  }
-  const t = await send(jid, text);
-  const r = await list(rate);
-  if (!r) await send(jid, textFallback(rate)).catch(() => {});
-  return { waId: t?.waId, via: r ? 'list' : 'text', stored: r ? combined : fallback };
+export async function deliver({ jid, text, send }) {
+  const r = await send(jid, text);
+  return { waId: r?.waId, via: 'text', stored: text };
 }
 
 const LONG_DAY = (ymd) => {

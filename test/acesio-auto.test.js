@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+const SK_OK = { version: 1, text: 'DP tidak dapat dikembalikan.', summary: '', at: Date.UTC(2026, 0, 1), via: 'tombol' }; // booking ke Acesio wajib S&K
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-auto-'));
 process.env.KEYWORDS_FILE = path.join(process.env.DATA_DIR, 'keywords.test.json');
@@ -38,9 +39,10 @@ const fake = http.createServer((req, res) => {
 await new Promise((r) => fake.listen(0, '127.0.0.1', r));
 test.after(() => fake.close());
 link.setLink({ url: `http://127.0.0.1:${fake.address().port}`, key: KEY });
+settings.update({ crmAgent: { termsText: '1. DP hangus bila batal' } }); // Agen CRM hanya bisa aktif dengan S&K
 
 const lead = (o) => store.add({
-  phone: '628133' + Math.floor(Math.random() * 1e6), name: 'Tes', platform: 'Instagram', keyword: 'k', status: 'Hot Leads', hotStage: 'Follow Up', dataType: 'New',
+  termsAccepted: SK_OK, phone: '628133' + Math.floor(Math.random() * 1e6), name: 'Tes', platform: 'Instagram', keyword: 'k', status: 'Hot Leads', hotStage: 'Follow Up', dataType: 'New',
   referensi: 'Instagram', createdAt: Date.now(), lastMessageAt: Date.now(), data: { booking_day: '2099-01-02', booking_time: '10:00', booking_services: 'Fisioterapi' }, ...o,
 });
 async function call(method, urlPath, body = {}) {
@@ -112,6 +114,40 @@ test('sinkron: ditolak -> lead + perhatian; diterima -> jadwal tersimpan; ajukan
   assert.ok(!submitted.includes(legacy.id));
 });
 
+test('SOP jadwal setelah DP: 1 jam tanpa jadwal -> perhatian sekali; diterima tanpa jadwal tetap dipantau; Acesio mati -> tidak ada peringatan', async () => {
+  const { SCHEDULE_LATE_MS } = await import('../src/acesio-sync.js');
+  let t = Date.now();
+  const flags = [];
+  const late = lead({ hotStage: 'Won', acesioStatus: 'sent', dpPaidAt: t - SCHEDULE_LATE_MS - 1000, bookingId: 'bk-late' });
+  const fresh = lead({ hotStage: 'Won', acesioStatus: 'sent', dpPaidAt: t - 5 * 60_000, bookingId: 'bk-fresh' });
+  const noSched = lead({ hotStage: 'Won', acesioStatus: 'sent', dpPaidAt: t - 10 * 60_000, bookingId: 'bk-ns' });
+  const mine = new Set([late.id, fresh.id, noSched.id]);
+  let state = { [late.id]: { status: 'pending' }, [fresh.id]: { status: 'pending' }, [noSched.id]: { status: 'accepted', schedule: null } };
+  let down = false;
+  const sync = createSync({
+    leads: () => store.all().filter((l) => mine.has(l.id)), submit: async () => {}, update: (id, p) => store.update(id, p), flag: (l, why) => flags.push([l.id, why]),
+    statuses: async (ids) => (down ? null : Object.fromEntries(ids.map((id) => [id, state[id]]))), now: () => t,
+  });
+  await sync.tick();
+  assert.deepEqual(flags.map((f) => f[0]), [late.id]);
+  assert.match(flags[0][1], /jadwal belum dibuat di Acesio/);
+  await sync.tick();
+  assert.equal(flags.length, 1, 'sekali per booking');
+  const get = (id) => store.all().find((x) => x.id === id);
+  assert.equal(get(noSched.id).acesioDecision, 'accepted'); assert.equal(get(noSched.id).acesioSchedule ?? null, null);
+  // jadwal dibuat belakangan untuk pengajuan yang diterima tanpa jadwal -> tetap tertangkap
+  state = { ...state, [noSched.id]: { status: 'accepted', schedule: { day: '2099-01-03', start_time: '09:00', worker: 'Ani' } } };
+  await sync.tick();
+  assert.equal(get(noSched.id).acesioSchedule.worker, 'Ani');
+  // Acesio tidak terjangkau: lead yang lewat 1 jam tidak diberi peringatan palsu
+  down = true; t += SCHEDULE_LATE_MS;
+  await sync.tick();
+  assert.equal(flags.length, 1);
+  down = false; state = { ...state, [fresh.id]: { status: 'accepted', schedule: { day: '2099-01-04', start_time: '10:00', worker: 'Sari' } } };
+  await sync.tick();
+  assert.equal(flags.length, 1, 'sudah dijadwalkan: tidak ada peringatan');
+});
+
 test('klien Acesio: layanan, slot, status lewat HTTP', async () => {
   assert.deepEqual(await fetchServices(), ['Fisioterapi']);
   assert.equal((await fetchSlots('2099-01-02')).slots[0].available, true);
@@ -150,14 +186,32 @@ test('Selesaikan percakapan: sudah bayar DP -> Calon Customer + diajukan (S&K, D
   assert.ok(posted[0].data.dp_paid_at && posted[0].data.last_customer_at);
   assert.equal(c.mode, 'bot'); assert.equal(c.form, null); assert.equal(c.needsAttention, false);
   // booking berikutnya (ID baru): boleh diajukan lagi walau booking sebelumnya sudah terkirim
-  c.mode = 'admin'; c.form = { stage: 'done', dpState: 'admin', bookingId: 'bk-2' };
+  // chat biasa setelah booking selesai (tanpa formulir): Sudah bayar DP / Tidak jadi ditolak, hanya Selesai
+  c.mode = 'admin';
+  r = await finish(l.phone, { outcome: 'paid' });
+  assert.equal(r.status, 409); assert.equal(r.json.code, 'NO_BOOKING');
+  assert.equal((await finish(l.phone, { outcome: 'cancelled', reason: 'Batal booking', note: 'cukup panjang' })).status, 409);
+  const before = { ...store.all().find((x) => x.id === l.id) };
+  r = await finish(l.phone, { outcome: 'done' });
+  assert.equal(r.status, 200);
+  cur = store.all().find((x) => x.id === l.id);
+  assert.equal(cur.hotStage, before.hotStage); assert.equal(cur.bookingId, before.bookingId, 'lead tidak berubah');
+  assert.equal(c.mode, 'bot'); assert.equal(posted.length, 1, 'tidak diajukan ke Acesio');
+  // booking baru yang belum setuju S&K: Sudah bayar DP ditolak
+  c.mode = 'admin'; c.form = { stage: 'terms', bookingId: 'bk-2' };
+  r = await finish(l.phone, { outcome: 'paid' });
+  assert.equal(r.status, 409);
+  assert.equal(posted.length, 1, 'S&K booking lama tidak dipakai untuk booking baru');
+  const terms2 = { ...terms, bookingId: 'bk-2', at: Date.now() };
+  store.update(l.id, { termsAccepted: terms2 });
+  c.mode = 'admin'; c.form = { stage: 'done', dpState: 'admin', bookingId: 'bk-2', terms: terms2 };
   r = await finish(l.phone, { outcome: 'paid' });
   assert.equal(r.json.acesio, 'sent');
   assert.equal(posted.length, 2); assert.equal(posted[1].data.booking_id, 'bk-2');
   // tidak jadi: alasan + keterangan wajib, tahap Lost, catatan tersimpan, tidak diajukan
   const l2 = lead({ hotStage: 'Follow Up' });
   const c2 = C.getOrCreate(l2.phone, l2.phone + '@s.whatsapp.net', 'Tes2').conv;
-  c2.mode = 'admin';
+  c2.mode = 'admin'; c2.form = { stage: 'collecting', bookingId: 'bk-9' };
   assert.equal((await finish(l2.phone, { outcome: 'cancelled', reason: 'Batal booking', note: '' })).status, 400);
   assert.equal((await finish(l2.phone, { outcome: 'cancelled', reason: 'Apa saja', note: 'cukup panjang' })).status, 400);
   r = await finish(l2.phone, { outcome: 'cancelled', reason: 'Jadwal tidak cocok', note: 'Minta jadwal bulan depan' });
@@ -167,4 +221,36 @@ test('Selesaikan percakapan: sudah bayar DP -> Calon Customer + diajukan (S&K, D
   assert.match(cur.notes.at(-1).text, /Tidak jadi: Jadwal tidak cocok\] Minta jadwal bulan depan/);
   assert.equal(c2.mode, 'bot');
   assert.equal(posted.length, 2, 'tidak jadi: tidak diajukan');
+});
+
+test('Selesaikan percakapan: pilihan mengikuti keadaan booking (dialog dan server sama)', async () => {
+  const { bookingState } = await import('../src/api/crm.js');
+  const { bookingStateOf, outcomesFor } = await import('../public/assets/js/pages/percakapan.js');
+  const T = { version: 1, text: 'x', at: 1, bookingId: 'b1' };
+  const cases = [
+    [{}, 'none', ['done']],
+    [{ form: { stage: 'collecting', bookingId: 'b1' } }, 'progress', ['cancelled', 'done']],
+    [{ form: { stage: 'done', bookingId: 'b1' } }, 'progress', ['cancelled', 'done']], // S&K belum diatur / belum setuju
+    [{ form: { stage: 'done', bookingId: 'b2', terms: T } }, 'progress', ['cancelled', 'done']], // S&K booking lain
+    [{ form: { stage: 'done', bookingId: 'b1', terms: T } }, 'agreed', ['paid', 'cancelled']],
+  ];
+  for (const [c, st, opts] of cases) {
+    assert.equal(bookingState(c), st, JSON.stringify(c));
+    assert.equal(bookingStateOf(c), st);
+    assert.deepEqual(outcomesFor(st), opts);
+  }
+});
+
+test('daftar layanan: Acesio mati -> salinan terakhir dipakai; alamat lain / tidak dikonfigurasi -> tidak', async () => {
+  const { servicesCacheFile } = await import('../src/acesio-booking.js');
+  const good = link.getLink();
+  assert.deepEqual(await fetchServices(), ['Fisioterapi']);
+  assert.ok(fs.existsSync(servicesCacheFile()), 'salinan tersimpan');
+  const fetchDown = async () => { throw new Error('ECONNREFUSED'); };
+  assert.deepEqual(await fetchServices({ fetchImpl: fetchDown }), ['Fisioterapi'], 'Acesio mati: pakai salinan');
+  link.setLink({ url: 'http://127.0.0.1:1', key: KEY });
+  assert.equal(await fetchServices({ fetchImpl: fetchDown }), null, 'salinan dari alamat Acesio lain tidak dipakai');
+  link.clearKey();
+  assert.equal(await fetchServices({ fetchImpl: fetchDown }), null, 'Acesio tidak dikonfigurasi');
+  link.setLink(good);
 });

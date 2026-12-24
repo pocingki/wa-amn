@@ -79,9 +79,9 @@ Kirim teks WhatsApp transaksional.
 Atau pesan berjenis tetap, yang teksnya disusun WA-AMN dari Pengaturan:
 ```json
 { "phone": "081234567890", "name": "Siti", "kind": "scheduleConfirm",
-  "vars": { "nama": "Siti", "tanggal": "2026-12-25", "jam": "10:00", "layanan": "Terapi Punggung", "ref": "123" } }
+  "vars": { "nama": "Siti", "tanggal": "2026-12-25", "jam": "10:00", "layanan": "Terapi Punggung" } }
 ```
-- `kind: "scheduleConfirm"`: konfirmasi jadwal (Pengaturan → Agen CRM). Dengan `vars.ref` (id jadwal di aplikasi), pesan ikut meminta nilai lewat daftar pilihan WhatsApp **Beri nilai** (1-5, `via:"list"`; tidak didukung -> teks "balas angka 1-5", `via:"text"`), lalu bot menanyakan kritik & saran. Hasilnya dikirim WA-AMN ke `POST {Acesio}/api/bot/feedback` `{schedule_id, phone, rating, text, at, wa_lead_id}` lewat penjaga sinkron (dicoba ulang tiap 5 menit, maks 12 kali; 4xx tidak diulang). Hanya dikirim bila customer chat dalam 23,5 jam terakhir; selain itu `409 WINDOW_CLOSED` dengan `last_customer_at`, kuota tidak terpakai, dan tidak ada template berbayar.
+- `kind: "scheduleConfirm"`: konfirmasi jadwal (Pengaturan → Agen CRM), dicatat `replyKind:"schedule_confirm"`. Pesan ini tidak meminta nilai: penilaian ditanyakan WA-AMN sendiri di akhir percakapan booking dan hanya tampil di menu Penilaian WA-AMN (tidak dikirim ke Acesio). Hanya dikirim bila customer chat dalam 23,5 jam terakhir; selain itu `409 WINDOW_CLOSED` dengan `last_customer_at`, kuota tidak terpakai, dan tidak ada template berbayar.
 - `text` 1-4000 karakter. Nomor diblokir (`/api/leads/:id/block`) -> `403 BLOCKED`.
 - Melewati antrean kirim dan batas laju yang sama dengan bot (`sendRateLimitPerMinute`), ditambah batas harian per kunci -> `429 RATE_LIMIT`.
 - WhatsApp belum terhubung -> `503 WA_UNAVAILABLE` (aplikasi mencoba lagi nanti).

@@ -4,7 +4,7 @@
 // Admin menutup sesi dengan "Selesaikan percakapan" (sudah bayar DP -> Calon Customer, diajukan ke Acesio; atau tidak jadi).
 // Fungsi step() murni terhadap conv; satu-satunya I/O (ambil formulir Acesio) diinjeksi lewat d.acesioForm.
 import { randomUUID } from 'node:crypto';
-import { FORM_IDS, BOOKING_IDS, parseReply, formMessage, remainingMessage, monthLabel, withHints } from './crm-form.js';
+import { FORM_IDS, BOOKING_IDS, parseReply, formMessage, remainingMessage, monthLabel, withHints, templateFields } from './crm-form.js';
 import { applyReplyEffect, fill } from './bot-plan.js';
 import { FEEDBACK_DEFAULTS } from './feedback-chat.js';
 
@@ -17,6 +17,10 @@ export const OLD_SCHEDULE_DEFAULT = 'Halo Kak {nama}, jadwal terapi Kakak di {kl
 
 export { BOOKING_TRIGGERS, TRIGGERS_MAX, bookingIntent } from './booking-intent.js';
 import { BOOKING_TRIGGERS, bookingIntent } from './booking-intent.js';
+
+export const AGREED_DEFAULT = 'Terima kasih Kak {nama}, data dan persetujuan S&K sudah kami terima. Silakan kirim bukti transfer DP bila sudah membayar. Admin kami akan mengecek pembayaran dan mengonfirmasi jadwal Kakak.';
+// Info DP sudah tertulis di pengantar formulir? Maka tidak dikirim ulang sebagai pesan terpisah.
+export const introHasDp = (intro) => /\bdp\b|down ?payment|uang muka/i.test(String(intro || ''));
 
 export const AGENT_DEFAULTS = {
   enabled: false,
@@ -32,17 +36,14 @@ export const AGENT_DEFAULTS = {
   dpAmount: '', // nominal DP, mis. "Rp 100.000" (kosong = tidak disebut)
   bankAccounts: '', // satu rekening per baris, mis. "BCA 1234567890 a.n. Klinik"
   dpMessage: DEFAULT_DP,
+  // Dikirim setelah customer setuju S&K; chat lalu dialihkan ke admin untuk mengecek pembayaran DP.
+  agreedMessage: AGREED_DEFAULT,
   // Dikirim saat admin Acesio membuat jadwal untuk Calon Customer (hanya dalam 24 jam sejak pesan terakhir customer).
   scheduleMessage: SCHEDULE_DEFAULT,
-  // Penilaian lewat chat (ikut di pesan konfirmasi jadwal): satu nilai 1-5 dari daftar pilihan, lalu kritik/saran.
+  // Penilaian lewat chat (di akhir percakapan booking, 30 menit setelah chat sepi): satu nilai 1-5, lalu kritik/saran.
   ratingQuestion: FEEDBACK_DEFAULTS.ratingQuestion,
   commentQuestion: FEEDBACK_DEFAULTS.commentQuestion,
   thanksMessage: FEEDBACK_DEFAULTS.thanksMessage,
-  remindersEnabled: true, // pengingat booking untuk customer yang DP-nya lunas
-  reminderH1Time: '09:00', // jam kirim pengingat H-1 (WIB)
-  reminderH0Time: '07:00', // jam kirim pengingat hari H (WIB)
-  reminderH1Message: 'Halo {nama}, kami ingatkan booking {layanan} Anda besok, {tanggal} pukul {jam}. Sampai bertemu!',
-  reminderH0Message: 'Halo {nama}, hari ini jadwal booking {layanan} Anda pukul {jam}. Kami tunggu kedatangan Anda.',
 };
 
 export const agentCfg = (S) => ({ ...AGENT_DEFAULTS, ...(S?.crmAgent || {}) });
@@ -69,20 +70,39 @@ export async function begin(d, conv, lead, now) {
   const missing = [...f.missing];
   if (!lead?.referensi && !f.values.reference && !conv.data?.referensi) missing.push('referensi');
   const A = agentCfg(d.settings?.get?.());
+  // Formulir buatan admin di pengantar: dikirim apa adanya; yang ditanyakan = kolom di template itu saja.
+  const tpl = templateFields(A.formIntro);
   let services = [];
-  if (A.askBooking) {
-    for (const id of BOOKING_IDS) if (!conv.data?.[id]) missing.push(id);
+  if (A.askBooking || tpl?.ids.some((id) => BOOKING_IDS.includes(id))) {
+    if (!tpl) for (const id of BOOKING_IDS) if (!conv.data?.[id]) missing.push(id);
     try { services = (await d.acesioServices?.()) || []; } catch { services = []; }
   }
+  const want = tpl ? tpl.ids.filter((id) => FORM_IDS.includes(id) && (BOOKING_IDS.includes(id) || missing.includes(id) || id === 'name' && !f.values.name))
+    : missing.filter((id) => FORM_IDS.includes(id));
   conv.form = {
-    services: services.slice(0, 40),
-    stage: 'collecting', existing: f.exists, acesioOk: f.ok, missing: missing.filter((id) => FORM_IDS.includes(id)),
+    services: services.slice(0, 40), template: tpl ? { extras: tpl.extras, lines: tpl.lines } : null, extra: {},
+    stage: 'collecting', existing: f.exists, acesioOk: f.ok, missing: want,
     values: {}, known: f.values, asks: 0, startedAt: now, askedAt: null, completedAt: null,
     bookingId: randomUUID(), termsAsks: 0,
   };
   conv.form.asked = [...conv.form.missing]; // untuk "Ubah Data": kolom yang ditanyakan ulang
   return conv.form;
 }
+
+/**
+ * Pesan pertama formulir: template admin apa adanya (atau pengantar + daftar kolom bawaan),
+ * lalu info DP bila belum tertulis di pengantar. DP dikirim bersama formulir; setelah S&K tidak diulang.
+ */
+function firstAsk(A, conv, f, S, qris) {
+  const text = f.template ? String(A.formIntro || '').trim() : withHints(hintsOf(f), () => formMessage(f.missing, A.formIntro));
+  const out = [{ ...ask(conv, text), tpl: 'formIntro', image: qris && introHasDp(A.formIntro) ? 'qris' : null }];
+  if (!introHasDp(A.formIntro)) out.push(dpReply(A, conv, S, qris));
+  return out;
+}
+const dpReply = (A, conv, S, qris) => ({
+  text: dpText(A, conv, S), kind: 'dp_info', image: qris ? 'qris' : null, tpl: 'dp', fill: (t) => dpText({ ...A, dpMessage: t }, conv, S),
+  commit: (c) => { if (c.form) c.form.dpSentAt = Date.now(); },
+});
 
 const hintsOf = (f) => (f?.services?.length && f.services.length <= 12 ? { booking_services: ` (pilih: ${f.services.join(', ')})` } : {});
 
@@ -116,10 +136,11 @@ export function step({ conv, msg, S, now, slots = null, qris = false }) {
   if (!f || f.stage !== 'collecting' || conv.mode !== 'bot') return { consumed: false, replies: [] };
   const text = String(msg?.text || msg?.caption || '');
   // missing kosong = lengkap tetapi balasan penutup belum terkirim (gagal kirim): selesaikan sekarang.
-  const r = f.askedAt && f.missing.length ? parseReply(text, f.missing, now, { services: f.services }) : { values: {}, errors: {}, touched: false };
+  const r = f.askedAt && f.missing.length ? parseReply(text, f.missing, now, { services: f.services, extras: f.template?.extras }) : { values: {}, errors: {}, touched: false, extra: {} };
+  Object.assign(f.extra || (f.extra = {}), r.extra || {});
   if (!r.touched && f.missing.length) {
     // Belum dijawab sebagai formulir: kirim formulir bila belum pernah terkirim; selain itu serahkan ke balasan biasa (mis. tanya DP).
-    if (!f.askedAt) return { consumed: false, replies: [{ ...ask(conv, withHints(hintsOf(f), () => formMessage(f.missing, A.formIntro))), tpl: 'formIntro' }], append: true };
+    if (!f.askedAt) return { consumed: false, replies: firstAsk(A, conv, f, S, qris), append: true, started: true };
     return { consumed: false, replies: [] };
   }
   Object.assign(f.values, r.values);
@@ -161,7 +182,7 @@ export function step({ conv, msg, S, now, slots = null, qris = false }) {
   const done = (c) => {
     c.form.completedAt = now;
     if (!f.existing && v.name) c.name = v.name;
-    c.data = { ...(c.data || {}), ...data, ...(v.referensi ? { referensi: v.referensi } : {}) };
+    c.data = { ...(c.data || {}), ...data, ...(f.extra || {}), ...(v.referensi ? { referensi: v.referensi } : {}) };
   };
   if (!String(A.termsText || '').trim()) {
     // S&K belum diatur: customer tidak ditahan dan tidak bisa melewati S&K diam-diam -> langsung ke admin.
@@ -172,6 +193,8 @@ export function step({ conv, msg, S, now, slots = null, qris = false }) {
     out.attention = 'S&K belum diatur di Pengaturan > Agen CRM. Data booking lengkap: berikan S&K dan info DP secara manual';
     return out;
   }
+  // Formulir dilewati (data sudah lengkap) atau info DP belum pernah terkirim: kirim info DP sebelum S&K.
+  if (!f.dpSentAt && !(f.askedAt && introHasDp(A.formIntro))) out.replies.push(dpReply(A, c0, S, qris));
   const tr = termsReply(A, c0, f, S);
   out.replies.push({ ...tr, commit: (c) => { done(c); c.form.stage = 'terms'; tr.commit(c); } });
   if (f.slotUnchecked) out.attention = 'Formulir lengkap. Slot booking belum diverifikasi ke Acesio, cek jadwalnya';
@@ -192,6 +215,7 @@ export function bookingSummary(conv, f) {
   if (v.booking_services) rows.push(['Layanan', v.booking_services]);
   if (v.booking_day) rows.push(['Tanggal', longDay(v.booking_day)]);
   if (v.booking_time) rows.push(['Jam', `${v.booking_time} WIB`]);
+  for (const [k, x] of Object.entries(f?.extra || {})) if (!/whats ?app|no\.? ?(hp|wa|telp)/i.test(k)) rows.push([k, x]);
   return rows.filter(([, x]) => String(x).trim()).map(([k, x]) => `${k}: ${x}`).join('\n');
 }
 
@@ -229,14 +253,16 @@ function termsStep({ conv, msg, S, A, f, now, qris }) {
     const rec = {
       version: A.termsVersion || 1, text: String(A.termsText || '').trim(), summary: f.termsSummary || bookingSummary(conv, f),
       at: now, via: answer(text) === 'saya setuju' ? 'tombol' : 'balasan', bookingId: f.bookingId || null,
+      // Bukti untuk Surat Persetujuan S&K di Acesio: isi balasan customer dan id pesan WhatsApp-nya.
+      answer: text.trim().slice(0, 60), waId: String(msg?.waId || '').slice(0, 120),
     };
     return {
       consumed: true, terms: rec,
       replies: [{
-        text: dpText(A, conv, S), kind: 'dp_info', image: qris ? 'qris' : null, tpl: 'dp', fill: (t) => dpText({ ...A, dpMessage: t }, conv, S),
+        text: fill(A.agreedMessage || AGREED_DEFAULT, conv, S), kind: 'agreed',
         commit: (c) => { c.form.stage = 'done'; c.form.dpState = 'admin'; c.form.terms = rec; applyReplyEffect(c, 'handover', undefined, now); },
       }],
-      attention: 'Customer sudah setuju S&K dan menerima info DP. Cek bukti transfer, lalu klik "Selesaikan percakapan"',
+      attention: 'Customer sudah setuju S&K. Cek pembayaran DP (bukti transfer), lalu klik "Selesaikan percakapan"',
     };
   }
   if (isChange(text)) {
@@ -244,11 +270,25 @@ function termsStep({ conv, msg, S, A, f, now, qris }) {
     return {
       consumed: true,
       replies: [{
-        text: withHints(hintsOf(f), () => formMessage(ids, 'Baik, silakan kirim ulang data Anda dengan yang benar. Salin lalu isi di sebelah titik dua:')), kind: 'form_ask',
-        commit: (c) => { Object.assign(c.form, { stage: 'collecting', missing: [...ids], values: {}, askedAt: Date.now(), termsAsks: 0, slotUnchecked: false }); },
+        text: f.template?.lines?.length ? `Baik, silakan kirim ulang data Anda dengan yang benar. Salin lalu isi di sebelah titik dua:\n\n${f.template.lines.join('\n')}`
+          : withHints(hintsOf(f), () => formMessage(ids, 'Baik, silakan kirim ulang data Anda dengan yang benar. Salin lalu isi di sebelah titik dua:')), kind: 'form_ask',
+        commit: (c) => { Object.assign(c.form, { stage: 'collecting', missing: [...ids], values: {}, extra: {}, askedAt: Date.now(), termsAsks: 0, slotUnchecked: false }); },
       }],
     };
   }
   // Pesan lain (mis. pertanyaan): dijawab seperti biasa, lalu S&K diingatkan lagi (maksimal 3 kali per booking).
   return { consumed: false, replies: (f.termsAsks || 0) < 3 ? [termsReply(A, conv, f, S)] : [], append: true };
+}
+
+/**
+ * Keadaan booking di percakapan (menentukan pilihan "Selesaikan percakapan"):
+ *  'agreed' = customer sudah setuju S&K untuk booking ini (tinggal cek DP) -> Sudah bayar DP / Tidak jadi
+ *  'progress' = formulir booking sedang berjalan / belum setuju S&K -> Tidak jadi / Selesai
+ *  'none' = tidak ada booking (chat biasa) -> hanya Selesai (kembali ke bot, tanpa mengubah lead)
+ */
+export function bookingState(conv) {
+  const f = conv?.form;
+  if (!f) return 'none';
+  if (f.stage === 'done' && f.bookingId && f.terms && f.terms.bookingId === f.bookingId) return 'agreed';
+  return 'progress';
 }

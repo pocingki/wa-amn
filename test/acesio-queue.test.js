@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+const SK_OK = { version: 1, text: 'DP tidak dapat dikembalikan.', summary: '', at: Date.UTC(2026, 0, 1), via: 'tombol' }; // booking ke Acesio wajib S&K
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-queue-'));
 process.env.KEYWORDS_FILE = path.join(process.env.DATA_DIR, 'keywords.test.json');
@@ -39,7 +40,7 @@ async function call(method, urlPath, { user = { name: 'Rina', role: 'admin' } } 
   return out;
 }
 const lead = (o) => store.add({
-  phone: '62811' + Math.floor(Math.random() * 1e7), name: 'Tes Satu', platform: 'Instagram', keyword: 'harga', status: 'Hot Leads', hotStage: 'Won', dataType: 'New',
+  termsAccepted: SK_OK, phone: '62811' + Math.floor(Math.random() * 1e7), name: 'Tes Satu', platform: 'Instagram', keyword: 'harga', status: 'Hot Leads', hotStage: 'Won', dataType: 'New',
   referensi: 'Instagram', createdAt: Date.now(), lastMessageAt: Date.now(), ...o,
 });
 const reset = () => { for (const l of [...store.all()]) store.remove(l.id); seen.length = 0; failPhone = ''; replayPhone = ''; };

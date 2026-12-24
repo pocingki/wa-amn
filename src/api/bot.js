@@ -6,7 +6,7 @@ import { emit } from '../events.js';
 
 const CONV = /^\/api\/conversations\/(\d+)(?:\/(read|mode|send|delete-messages|resend|attention\/clear|finish|booking-form))?$/;
 const METHODS = { '': ['GET', 'DELETE'], read: ['POST'], mode: ['POST'], send: ['POST'], 'delete-messages': ['POST'], resend: ['POST'], 'attention/clear': ['POST'], finish: ['POST'], 'booking-form': ['POST'] };
-const TESTER_ACTS = ['send', 'phone-reply', 'reset', 'mode', 'advance', 'transaction-done', 'schedule-confirm', 'booking-form'];
+const TESTER_ACTS = ['send', 'phone-reply', 'reset', 'mode', 'advance', 'transaction-done', 'schedule-confirm', 'booking-form', 'finish-paid'];
 const KINDS = ['text', 'image', 'audio', 'video', 'sticker', 'document', 'location', 'contact'];
 const BAD_PHONE = 'Nomor uji tidak valid (8-15 digit)';
 
@@ -92,9 +92,9 @@ export async function handle(req, res, url, ctx) {
       ctx.audit('conversation.send', { phone: conv.phone });
       return ok({ message });
     }
-    if (act === 'finish') { // Selesaikan percakapan: sudah bayar DP (Calon Customer -> Acesio) atau tidak jadi (keterangan wajib)
+    if (act === 'finish') { // Selesaikan percakapan: sudah bayar DP (hanya booking yang sudah setuju S&K), tidak jadi, atau selesai (chat biasa)
       const r = await (await import('./crm.js')).finishBooking(conv.phone, b, ctx);
-      if (r.status !== 200) return fail(r.status, r.body.error);
+      if (r.status !== 200) return (ctx.sendJSON(res, r.status, r.body), true); // error + code (mis. NO_BOOKING)
       return ok(r.body);
     }
     if (act === 'booking-form') { // Kirim formulir booking: bot menangani formulir, S&K, info DP, lalu chat kembali ke admin
@@ -150,6 +150,9 @@ export async function handle(req, res, url, ctx) {
     if (act === 'booking-form') {
       try { return ok(await bot.testerBookingForm(phone)); } catch (e) { return fail(409, e.message); }
     }
+    if (act === 'finish-paid') {
+      try { return ok(bot.testerFinishPaid(phone)); } catch (e) { return e.code === 'NO_BOOKING' ? fail(409, e.message) : fail(500, 'Terjadi kesalahan pada server'); }
+    }
     if (act === 'schedule-confirm') {
       const tanggal = /^\d{4}-\d{2}-\d{2}$/.test(b.tanggal || '') ? b.tanggal : undefined;
       const jam = /^\d{2}:\d{2}$/.test(b.jam || '') ? b.jam : undefined;
@@ -157,7 +160,7 @@ export async function handle(req, res, url, ctx) {
     }
     if (act === 'advance') {
       const h = Number(b.hours);
-      return h > 0 && h <= 24 * 365 ? ok(bot.testerAdvance(phone, h)) : fail(400, 'Jam tidak valid');
+      return h > 0 && h <= 24 * 365 ? ok(await bot.testerAdvance(phone, h)) : fail(400, 'Jam tidak valid');
     }
     const text = String(b.text ?? '').trim().slice(0, 2000);
     if (act === 'phone-reply') return text ? ok(await bot.testerPhoneReply(phone, text)) : fail(400, 'Pesan kosong');

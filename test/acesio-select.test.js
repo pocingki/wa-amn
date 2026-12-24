@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+const SK_OK = { version: 1, text: 'DP tidak dapat dikembalikan.', summary: '', at: Date.UTC(2026, 0, 1), via: 'tombol' }; // booking ke Acesio wajib S&K
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-select-'));
 process.env.KEYWORDS_FILE = path.join(process.env.DATA_DIR, 'keywords.test.json');
@@ -32,7 +33,7 @@ async function call(method, urlPath, body = {}) {
   return out;
 }
 const lead = (o = {}) => store.add({
-  phone: '62812' + Math.floor(1e6 + Math.random() * 8e6), name: 'Sinta Uji', platform: 'Instagram', keyword: 'harga', status: 'Hot Leads', hotStage: 'Won', dataType: 'New',
+  termsAccepted: SK_OK, phone: '62812' + Math.floor(1e6 + Math.random() * 8e6), name: 'Sinta Uji', platform: 'Instagram', keyword: 'harga', status: 'Hot Leads', hotStage: 'Won', dataType: 'New',
   referensi: 'Instagram', createdAt: Date.now(), lastMessageAt: Date.now(), followUpNote: 'minta jadwal sore', firstMessage: 'halo kak',
   data: { gender: 'Perempuan', birth_date: '01/02/1990', occupation: 'Guru', domicile: 'Bandung' }, ...o,
 });
@@ -56,7 +57,7 @@ test('ajukan manual dengan pilihan: hanya kolom terpilih dan tanpa catatan yang 
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(seen.length, 1);
   const sent = seen[0];
-  assert.deepEqual(Object.keys(sent.data).sort(), ['domicile', 'occupation']);
+  assert.deepEqual(Object.keys(sent.data).filter((k) => !k.startsWith('terms_')).sort(), ['domicile', 'occupation'], 'bukti S&K selalu ikut');
   assert.equal(sent.note, '');
   assert.equal(sent.name, 'Sinta Uji'); // identitas wajib tetap terkirim
   assert.equal(sent.platform, 'Instagram');
@@ -75,7 +76,7 @@ test('ajukan manual tanpa pilihan (body kosong) tetap mengirim semua kolom teris
   const l = lead();
   const r = await call('POST', `/api/leads/${l.id}/send-to-acesio`, {});
   assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(seen[0].data).sort(), ['birth_date', 'domicile', 'gender', 'occupation']);
+  assert.deepEqual(Object.keys(seen[0].data).filter((k) => !k.startsWith('terms_')).sort(), ['birth_date', 'domicile', 'gender', 'occupation']);
   assert.match(seen[0].note, /minta jadwal sore/);
   assert.equal(store.all().find((x) => x.id === l.id).acesioSelection, 'semua');
 });
@@ -87,4 +88,12 @@ test('pilihan tidak valid ditolak 400 tanpa menghubungi Acesio dan tanpa menguba
   assert.equal(r.status, 400);
   assert.equal(seen.length, 0);
   assert.equal(store.all().find((x) => x.id === l.id).acesioStatus ?? null, null);
+});
+
+test('booking tanpa persetujuan S&K tidak bisa diajukan ke Acesio (TERMS_REQUIRED)', async () => {
+  const l = lead({ termsAccepted: null });
+  const r = await call('POST', `/api/leads/${l.id}/send-to-acesio`, {});
+  assert.equal(r.status, 400);
+  assert.equal(r.json.code, 'TERMS_REQUIRED');
+  assert.match(r.json.error, /belum menyetujui S&K/);
 });

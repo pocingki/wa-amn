@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+const SK_OK = { version: 1, text: 'DP tidak dapat dikembalikan.', summary: '', at: Date.UTC(2026, 0, 1), via: 'tombol' }; // booking ke Acesio wajib S&K
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-test-'));
 process.env.KEYWORDS_FILE = path.join(process.env.DATA_DIR, 'keywords.test.json');
@@ -45,7 +46,7 @@ async function call(method, urlPath, { body, user = ADMIN, headers = {} } = {}) 
 
 const reset = () => { for (const l of [...store.all()]) store.remove(l.id); };
 const mk = (o = {}) => store.add({
-  phone: '62811' + Math.floor(Math.random() * 1e7), name: 'Tes', platform: 'Instagram', keyword: 'harga', status: 'Cold Leads', dataType: 'New',
+  termsAccepted: SK_OK, phone: '62811' + Math.floor(Math.random() * 1e7), name: 'Tes', platform: 'Instagram', keyword: 'harga', status: 'Cold Leads', dataType: 'New',
   createdAt: Date.now(), lastMessageAt: Date.now(), ...o,
 });
 const withNow = async (iso, fn) => {
@@ -725,7 +726,8 @@ test('send-to-acesio: lengkap -> 200 dan payload.platform == referensi (bukan su
     assert.equal(b.keyword, 'harga, booking');
     assert.equal(b.wa_lead_id, l.id);
     assert.equal(b.note, '[Follow-up] telepon besok\n[Pesan Awal] mau booking');
-    assert.deepEqual(b.data, { keluhan: 'pinggang' });
+    assert.deepEqual(Object.fromEntries(Object.entries(b.data).filter(([k]) => !k.startsWith('terms_'))), { keluhan: 'pinggang' });
+    assert.equal(b.data.terms_text, 'DP tidak dapat dikembalikan.', 'bukti S&K selalu ikut');
     assert.deepEqual(Object.keys(b).sort(), ['data', 'keyword', 'name', 'note', 'phone', 'platform', 'wa_lead_id']);
   });
 });

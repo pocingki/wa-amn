@@ -1,6 +1,9 @@
 // Data booking dari Acesio (lewat kunci API): daftar layanan, slot jadwal per tanggal, status pengajuan.
 // Semua fungsi tidak melempar galat: Acesio mati/tidak dikonfigurasi -> null (pemanggil memutuskan cadangan).
+import fs from 'node:fs';
+import path from 'node:path';
 import { getLink } from './acesio-link.js';
+import { dataDir } from './auth.js';
 
 async function get(path, { fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}) {
   const { url, key } = getLink();
@@ -14,11 +17,36 @@ async function get(path, { fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}
   }
 }
 
-/** Nama layanan aktif, atau null bila Acesio tidak terjangkau. */
-export async function fetchServices(opts) {
+// Salinan terakhir daftar layanan (<DATA_DIR>/acesio-services.json). Dipakai bila Acesio sedang tidak terjangkau,
+// supaya formulir booking tetap mencocokkan layanan dengan nama persis di Acesio. Terikat ke alamat Acesio:
+// salinan dari alamat lain tidak dipakai.
+export const servicesCacheFile = () => path.join(dataDir(), 'acesio-services.json');
+function readCache(url, file) {
+  try {
+    const c = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return c && c.url === url && Array.isArray(c.services) && c.services.length ? c.services.map(String) : null;
+  } catch { return null; }
+}
+function writeCache(url, services, file) {
+  try {
+    if (JSON.stringify(readCache(url, file)) === JSON.stringify(services)) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ url, services, at: Date.now() }));
+    fs.renameSync(tmp, file);
+  } catch { /* salinan hanya cadangan: gagal menulis tidak mengganggu booking */ }
+}
+
+/** Nama layanan aktif. Acesio tidak terjangkau -> salinan terakhir (bila ada), selain itu null. */
+export async function fetchServices(opts = {}) {
+  const { url, key } = getLink();
+  if (!key) return null; // Acesio tidak dikonfigurasi: tidak memakai salinan
+  const file = opts.cacheFile || servicesCacheFile();
   const j = await get('/api/bot/services', opts);
-  if (!j || !Array.isArray(j.services)) return null;
-  return j.services.map((s) => String(s?.name ?? '').trim()).filter(Boolean);
+  if (!j || !Array.isArray(j.services)) return readCache(url, file);
+  const list = j.services.map((s) => String(s?.name ?? '').trim()).filter(Boolean);
+  if (list.length) writeCache(url, list, file);
+  return list;
 }
 
 /** Slot satu tanggal: { supported, step_minutes, slots:[{time,available}] } atau null. */
@@ -79,23 +107,3 @@ export async function fetchVisitHistory(phone, opts = {}) {
   return { found: true, visits, lastVisitAt: last || null };
 }
 
-/**
- * Kirim penilaian lewat chat ke Acesio (menu Kritik & Saran). -> { ok } | { ok:false, permanent, error }.
- * permanent = ditolak Acesio (4xx selain 408/429): tidak dicoba ulang. Tidak melempar galat.
- */
-export async function postFeedback(body, { fetchImpl = globalThis.fetch, timeoutMs = 8000 } = {}) {
-  const { url, key } = getLink();
-  if (!key) return { ok: false, permanent: false, error: 'Acesio belum dikonfigurasi' };
-  try {
-    const r = await fetchImpl(`${url}/api/bot/feedback`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (r.ok) return { ok: true };
-    const j = await r.json().catch(() => ({}));
-    const permanent = r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429;
-    return { ok: false, permanent, error: `HTTP ${r.status}${j.error ? `: ${String(j.error).slice(0, 200)}` : ''}` };
-  } catch (e) {
-    return { ok: false, permanent: false, error: String(e?.name || 'galat') };
-  }
-}

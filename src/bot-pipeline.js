@@ -9,8 +9,8 @@ import { plan, setMode, applyReplyEffect, fill } from './bot-plan.js';
 import fs from 'node:fs';
 import * as brandMod from './brand.js';
 import { mergeComplaint, profileText } from './complaint.js';
-import { agentCfg, shouldStart, begin as beginForm, step as formStep, checkSlots, bookingIntent } from './crm-agent.js';
-import { feedbackStep, feedbackEntry } from './feedback-chat.js';
+import { agentCfg, shouldStart, begin as beginForm, step as formStep, checkSlots, bookingIntent, TERMS_BUTTONS } from './crm-agent.js';
+import { feedbackStep, applyFeedback, RATING_ROWS, textFallback } from './feedback-chat.js';
 import { partsOf, sendPart, rememberChoice, pickChoice, numberedText } from './bubbles.js';
 
 // Jenis balasan bot-plan yang namanya sama dengan kunci bubble template.
@@ -31,7 +31,10 @@ const waIdToKey = new Map(); // waId pesan bot -> kunci percakapan
 const AI_DISABLED = { ok: false, reason: 'disabled' };
 let aiLoadWarned = false;
 // Log AI: hanya teks pendek; objek/isi pesan tidak pernah ikut tercatat.
-const aiLog = (...a) => console.warn('[ai]', ...a.filter((x) => typeof x === 'string').map((x) => x.slice(0, 200)));
+// Log AI: hanya ringkasan (ok, jenis galat, durasi, token); isi pesan dan kunci tidak pernah ikut.
+const AI_LOG_KEYS = ['event', 'ok', 'kind', 'ms', 'inputTokens', 'outputTokens', 'status', 'code'];
+const aiLog = (...a) => console.warn('[ai]', ...a.map((x) => (typeof x === 'string' ? x.slice(0, 200)
+  : x && typeof x === 'object' ? AI_LOG_KEYS.filter((k) => x[k] !== undefined).map((k) => `${k}=${String(x[k]).slice(0, 60)}`).join(' ') : String(x))));
 
 /** Pembungkus AI nyata: { ai: { reply }, quota: { refund } }. getSettings bisa diganti (tester). */
 export function makeRealAi({ getSettings = () => settingsStore.get() } = {}) {
@@ -370,12 +373,16 @@ export async function processIncoming(msg, d) {
     };
     p = (d.plan || plan)(conv, { text: msg.text, caption: msg.caption, kind: msg.kind, ts: msg.ts }, S, now, ctx);
   }
-  // Penilaian lewat chat (setelah konfirmasi jadwal): nilai 1-5 lalu kritik/saran. Bukan jawaban -> ditutup, lanjut biasa.
+  // Penilaian lewat chat (di akhir percakapan booking, feedback-ask.js): nilai 1-5 lalu kritik/saran. Bukan jawaban -> lanjut biasa.
+  // Bot mati atau pesan basi: nilai tetap dicatat, tetapi tanpa balasan bot dan tanda perhatian rencana dipertahankan.
   let fbX = null;
   if (!alreadyReplied && conv.feedback) {
     try {
-      fbX = feedbackStep(conv, { text: msg.text, kind: msg.kind, mode: conv.mode, A: agentCfg(S), now });
-      if (fbX.consumed) p = { ...p, replies: fbX.replies.map((text) => ({ text, kind: 'feedback', tpl: fbX.tpl, commit: () => {} })), attention: null };
+      const quiet = !S.botEnabled || p.attention?.reason === 'stale';
+      fbX = feedbackStep(conv, { text: msg.text, kind: msg.kind, mode: quiet ? 'admin' : conv.mode, A: agentCfg(S), now });
+      if (fbX.consumed) {
+        p = { ...p, replies: quiet ? [] : fbX.replies.map((text) => ({ text, kind: 'feedback', tpl: fbX.tpl, commit: () => {} })), attention: quiet ? p.attention : null };
+      }
     } catch (e) {
       console.error('[penilaian] dilewati:', e?.name || 'galat');
       conv.feedback = null;
@@ -393,7 +400,9 @@ export async function processIncoming(msg, d) {
         agentX = x;
         p = { ...p, replies: x.replies, attention: null, referensi: x.referensi || p.referensi };
       } else if (conv.form?.stage === 'collecting' || conv.form?.stage === 'terms') {
-        p = { ...p, replies: [...p.replies.filter((r) => !['question', 'reask', 'completion'].includes(r.kind)), ...(x.append ? x.replies : [])] };
+        // Formulir baru dimulai: hanya formulir (+ info DP); balasan AI/pertanyaan referensi tidak ikut.
+        const drop = (r) => ['question', 'reask', 'completion'].includes(r.kind) || (x.started && (r.needsAi || r.kind === 'fallback'));
+        p = { ...p, replies: [...p.replies.filter((r) => !drop(r)), ...(x.append ? x.replies : [])] };
       }
     } catch (e) {
       console.error('[agen-crm] dilewati:', e?.name || 'galat'); // galat agen tidak boleh menghentikan balasan biasa
@@ -536,8 +545,8 @@ export async function processIncoming(msg, d) {
       patch.termsAccepted = agentX.terms;
       patch.termsHistory = [...(Array.isArray(lead.termsHistory) ? lead.termsHistory : []), agentX.terms].slice(-20);
     }
-    // Penilaian selesai: disimpan di lead, dikirim ke Acesio oleh penjaga sinkron (dicoba ulang bila gagal).
-    if (fbX?.submit) patch.feedbacks = [...(Array.isArray(lead.feedbacks) ? lead.feedbacks : []), feedbackEntry(fbX.submit, now)].slice(-20);
+    // Penilaian: disimpan di lead (menu Penilaian WA-AMN); tidak dikirim ke Acesio.
+    if (fbX?.submit) patch.feedbacks = applyFeedback(lead.feedbacks, fbX.submit, now);
     if (Object.keys(patch).length) {
       d.leads.update(lead.id, patch);
       lead = findLead(d, msg.phone, msg.lid) || lead;
@@ -571,26 +580,39 @@ export async function startBookingForm(conv, d, { by = 'Admin' } = {}) {
   try {
     await beginForm(d, conv, lead, now);
     setMode(conv, 'bot', now);
-    const x = formStep({ conv, msg: { kind: 'text', text: '' }, S, now });
-    const r = x.replies[0];
-    if (!r) throw agentErr('NO_FIELDS', 'Data customer sudah lengkap, tidak ada kolom yang perlu ditanyakan');
-    const parts = partsOf(S, r.tpl || 'formIntro', r.text, (t) => fill(t, conv, S));
+    const x = formStep({ conv, msg: { kind: 'text', text: '' }, S, now, qris: !!d.qris?.() });
+    if (!x.replies.length) throw agentErr('NO_FIELDS', 'Data customer sudah lengkap, tidak ada kolom yang perlu ditanyakan');
     const io = { jid: conv.jid, send: (j, t) => sendRetry(d, j, t), sendButtons: d.sendButtons, sendList: d.sendList };
-    const first = parts[0].choice ? await sendPart({ ...io, part: parts[0] })
-      : { ...(await sendRetry(d, conv.jid, parts[0].text)), stored: parts[0].text, shown: {} };
-    d.convs.addMessage(conv, 'system', `${by} mengirim formulir booking. ${S.botName || 'Bot'} menangani formulir, S&K, dan info DP, lalu chat kembali ke admin.`, now);
-    const m = d.convs.addMessage(conv, 'bot', first.stored, d.now());
-    Object.assign(m, { type: 'text', status: 'sent', waId: first.waId, replyKind: r.kind }, first.shown);
-    if (parts[0].choice) rememberChoice(conv, parts[0].choice, 'formIntro', d.now());
-    r.commit(conv);
-    for (const part of parts.slice(1)) {
-      await d.sleep?.(EXTRA_GAP_MS);
+    d.convs.addMessage(conv, 'system', `${by} mengirim formulir booking. ${S.botName || 'Bot'} menangani formulir dan S&K, lalu chat kembali ke admin.`, now);
+    for (const [i, r] of x.replies.entries()) {
+      const parts = partsOf(S, r.tpl || 'formIntro', r.text, r.fill || ((t) => fill(t, conv, S)));
+      let first;
       try {
-        const y = await sendPart({ ...io, part });
-        const xm = d.convs.addMessage(conv, 'bot', y.stored, d.now());
-        Object.assign(xm, { type: 'text', status: 'sent', waId: y.waId, replyKind: r.kind + '_extra' }, y.shown);
-        if (part.choice) rememberChoice(conv, part.choice, 'formIntro', d.now());
-      } catch { break; } // bubble tambahan gagal: formulir utama sudah terkirim
+        first = parts[0].choice ? await sendPart({ ...io, part: parts[0] })
+          : { ...(await sendRetry(d, conv.jid, parts[0].text)), stored: parts[0].text, shown: {} };
+      } catch (e) {
+        if (i === 0) throw e; // formulir gagal: batalkan semuanya
+        break; // info DP gagal: formulir sudah terkirim
+      }
+      const m = d.convs.addMessage(conv, 'bot', first.stored, d.now());
+      Object.assign(m, { type: 'text', status: 'sent', waId: first.waId, replyKind: r.kind }, first.shown);
+      if (parts[0].choice) rememberChoice(conv, parts[0].choice, r.tpl, d.now());
+      r.commit(conv);
+      if (r.image === 'qris' && d.sendQris) {
+        try {
+          const q = await d.sendQris(conv.jid);
+          Object.assign(d.convs.addMessage(conv, 'bot', '[Gambar QRIS pembayaran DP]', d.now()), { type: 'text', status: 'sent', waId: q?.waId, replyKind: 'dp_qris' });
+        } catch { /* QRIS gagal: admin mengirim manual */ }
+      }
+      for (const part of parts.slice(1)) {
+        await d.sleep?.(EXTRA_GAP_MS);
+        try {
+          const y = await sendPart({ ...io, part });
+          const xm = d.convs.addMessage(conv, 'bot', y.stored, d.now());
+          Object.assign(xm, { type: 'text', status: 'sent', waId: y.waId, replyKind: r.kind + '_extra' }, y.shown);
+          if (part.choice) rememberChoice(conv, part.choice, r.tpl, d.now());
+        } catch { break; } // bubble tambahan gagal: pesan utama sudah terkirim
+      }
     }
   } catch (e) {
     Object.assign(conv, before);
@@ -646,7 +668,31 @@ export function onStatusUpdate({ waId, status }, d = makeRealDeps(null)) {
 export async function resendMessage(conv, messageId, send, d = makeRealDeps(send)) {
   const m = conv.messages.find((x) => x.id === messageId && x.by === 'bot' && x.status === 'failed');
   if (!m) throw Object.assign(new Error('Pesan tidak berstatus gagal'), { code: 'NOT_FAILED' });
-  const { waId } = await sendRetry(d, conv.jid, m.text);
+  // Pesan berpilihan (daftar "Beri nilai", daftar/tombol bubble, S&K) dikirim ulang dengan pilihannya; gagal -> teks
+  // dengan petunjuk balas angka, dan pesan tersimpan diperbarui sesuai yang benar-benar terkirim.
+  let waId = null;
+  if (m.list?.length && d.sendList) {
+    const rows = m.replyKind === 'rating_ask' ? RATING_ROWS : m.list.map((title, i) => ({ id: `pilih_${i + 1}`, title }));
+    try { ({ waId } = (await d.sendList(conv.jid, m.text, m.listButton || 'Lihat pilihan', rows)) || {}); } catch { waId = null; }
+  } else if (m.buttons?.length && d.sendButtons) {
+    const btns = m.replyKind === 'terms' ? TERMS_BUTTONS : m.buttons.map((title, i) => ({ id: `pilih_${i + 1}`, title }));
+    try { ({ waId } = (await d.sendButtons(conv.jid, m.text, btns)) || {}); } catch { waId = null; }
+  }
+  if (!waId) {
+    let text = m.text;
+    const opts = m.list || m.buttons;
+    if (opts?.length) {
+      if (m.replyKind === 'rating_ask') text = textFallback(m.text); // jawaban angka tetap dibaca alur penilaian
+      else if (m.replyKind !== 'terms') { // S&K sudah memuat petunjuk "balas SETUJU"
+        const choice = { type: m.list ? 'list' : 'buttons', options: opts };
+        text = numberedText(m.text, choice);
+        rememberChoice(conv, choice, 'resend', d.now());
+      }
+      delete m.list; delete m.listButton; delete m.buttons;
+    }
+    ({ waId } = await sendRetry(d, conv.jid, text));
+    m.text = text;
+  }
   m.status = 'sent';
   m.waId = waId;
   waIdToKey.set(waId, conv.phone);

@@ -109,11 +109,14 @@ await check('GET /api/data/* ada', async () => {
   const r = await call('GET', '/api/data/stats');
   must(r.status !== 500 && !(r.status === 404 && /endpoint tidak ditemukan/i.test(r.json?.error || '')), `status ${r.status}`);
 });
-await check('Bot Tester: kirim pesan -> lead Cold', async () => {
+await check('Bot Tester: kirim pesan -> lead Cold, tanya harga -> Warm', async () => {
   await call('POST', '/api/tester/reset', { body: { phone: PHONE } });
-  const r = await call('POST', '/api/tester/send', { body: { phone: PHONE, text: 'Halo kak, saya lihat di Instagram, mau tanya harga' } });
+  const r = await call('POST', '/api/tester/send', { body: { phone: PHONE, text: 'Halo kak, saya lihat di Instagram' } });
   must(r.status === 200, `status ${r.status}: ${r.text.slice(0, 120)}`);
   must(r.json.lead?.status === 'Cold Leads', `status lead ${r.json.lead?.status}, harusnya Cold Leads`);
+  // Menanyakan harga/layanan menaikkan Cold -> Warm (aturan CRM klinik).
+  const w = await call('POST', '/api/tester/send', { body: { phone: PHONE, text: 'mau tanya harga terapinya berapa?' } });
+  must(w.json?.lead?.status === 'Warm Leads', `status lead ${w.json?.lead?.status}, harusnya Warm Leads`);
   must(r.json.replies?.length >= 1, 'bot tidak membalas');
 });
 await check('Bot Tester: sinyal transaksi -> Hot', async () => {

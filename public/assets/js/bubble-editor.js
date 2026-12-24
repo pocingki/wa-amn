@@ -7,7 +7,7 @@ export const LIMITS = { extra: 5, text: 1000, buttons: 3, buttonTitle: 20, rows:
 // Pilihan bawaan sistem yang terkunci (tampil di pratinjau, tidak bisa diubah).
 const LOCKED = {
   terms: { buttons: ['Saya Setuju', 'Ubah Data'] },
-  schedule: { list: ['5 - Sangat puas', '4 - Puas', '3 - Cukup', '2 - Kurang puas', '1 - Sangat tidak puas'], listButton: 'Beri nilai' },
+  schedule: {}, // teks biasa: penilaian kini dikirim di akhir percakapan booking, bukan di pesan ini
 };
 const SAMPLE = { nama: 'Kak Budi', bot: 'Asisten Virtual', admin: 'Admin', klinik: 'Klinik', tanggal: 'Jumat, 25 Desember 2026', jam: '10:00', layanan: 'Terapi', nominal: ' sebesar Rp 50.000', rekening: 'Transfer ke:\nBRI 1234567890' };
 
@@ -71,7 +71,7 @@ function choiceHTML(c, path, dis) {
 function editorHTML(key, st, { locked, dis, label }) {
   const n = st.extra.length;
   return `<div class="bub-ed space-y-3">
-    ${locked ? `<p class="text-xs text-gray-600">${icon('lock', 'icon-xs')} Pilihan pesan ini dikunci sistem (${LOCKED[key]?.buttons ? 'tombol ' + LOCKED[key].buttons.join(' / ') : 'daftar ' + (LOCKED[key]?.listButton || '')}).</p>` : choiceHTML(st.choice, `${key}:0`, dis)}
+    ${locked ? `<p class="text-xs text-gray-600">${icon('lock', 'icon-xs')} ${LOCKED[key]?.buttons ? `Pilihan pesan ini dikunci sistem (tombol ${LOCKED[key].buttons.join(' / ')}).` : 'Pesan ini dikirim tanpa tombol/daftar pilihan. Bubble tambahan tetap bisa ditambahkan.'}</p>` : choiceHTML(st.choice, `${key}:0`, dis)}
     ${st.extra.map((x, i) => `<div class="bub-x">
       <div class="flex items-center justify-between gap-2 mb-1"><span class="text-xs font-semibold text-gray-700">Bubble ${i + 2}</span>
         ${dis ? '' : `<span class="flex gap-1">
