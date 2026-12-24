@@ -60,7 +60,7 @@ export async function handle(req, res, url, ctx) {
     const S = settings.get();
     const tpl = templateOf(S, kind);
     if (!tpl) { ctx.sendJSON(res, 400, { error: 'Nama template belum diisi dan disimpan.' }); return true; }
-    const sample = { nama: 'Uji', tanggal: 'Senin, 1 Januari 2027', jam: '10:00', layanan: 'Fisioterapi', klinik: S.brandName || 'Klinik', admin: S.adminName || 'Admin', link: 'https://contoh.id/f/uji' };
+    const sample = { nama: 'Uji', tanggal: 'Senin, 1 Januari 2027', jam: '10:00', layanan: 'Fisioterapi', klinik: S.brandName || 'Klinik', admin: S.adminName || 'Admin' };
     const parameter = buildParameter(tpl, sample);
     try {
       const send = ctx.sendTemplate || (await import('../whatsapp.js')).sendTemplate;

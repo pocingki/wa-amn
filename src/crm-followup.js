@@ -1,6 +1,6 @@
-// Pesan otomatis agen CRM setelah formulir lengkap:
-//  1. Follow up DP: SATU kali bila DP belum masuk (belum ada bukti bayar, belum Won/Lost).
-//  2. Pengingat booking: H-1 dan hari H untuk customer yang DP-nya lunas (tahap Won), sesuai tanggal/jam booking di data lead.
+// Pesan otomatis agen CRM setelah formulir lengkap: pengingat booking H-1 dan hari H untuk customer yang DP-nya
+// lunas (tahap Won), sesuai tanggal/jam booking di data lead. Follow up DP otomatis sudah dihapus: setelah customer
+// setuju S&K, chat dipegang admin sepenuhnya.
 // API resmi (Watzap/Convia): pesan bebas hanya boleh dalam 24 jam sejak pesan terakhir customer. Di luar itu:
 //  - pengingat H-1 dikirim lewat template Watzap bila template "reminderH1" diatur di Pengaturan (berbayar per pesan);
 //  - selain itu TIDAK dikirim; percakapan ditandai "perlu perhatian" agar admin menindaklanjuti.
@@ -18,28 +18,6 @@ const lastCustomerAt = (conv) => {
 };
 // Semua koneksi yang tersisa adalah API resmi, jadi batas 24 jam selalu berlaku.
 const outsideWindow = (conv, S, now) => now - lastCustomerAt(conv) > WINDOW_MS;
-
-/** Follow up DP yang jatuh tempo: [{ conv, kind:'followup', index, text, blocked }]. Murni. */
-export function due({ convs, findLead, S, now }) {
-  const A = agentCfg(S);
-  const out = [];
-  if (!A.enabled) return out;
-  const delay = A.followUpDelaysMinutes[0];
-  for (const conv of convs) {
-    const f = conv.form;
-    if (!f || f.stage !== 'done' || !f.completedAt || f.dpState === 'proof') continue;
-    if ((f.followUpsSent || 0) >= 1 || !A.followUpMessages[0]) continue; // hanya satu kali
-    const lead = findLead(conv);
-    if (lead && (lead.hotStage === 'Won' || lead.hotStage === 'Lost' || lead.blocked)) continue;
-    const last = lastCustomerAt(conv);
-    // Bot masih memegang chat (menunggu DP): hitung dari aktivitas customer terakhir. Alur lama (sudah ke admin): customer membalas = admin yang menangani.
-    if (f.dpState !== 'awaiting' && last > f.completedAt) continue;
-    const base = f.dpState === 'awaiting' ? Math.max(f.completedAt, last) : f.completedAt;
-    if (now < base + delay * 60_000) continue;
-    out.push({ conv, kind: 'followup', index: 0, text: fill(A.followUpMessages[0], conv, S), blocked: outsideWindow(conv, S, now) ? 'convia_window' : null });
-  }
-  return out;
-}
 
 const dayStart = (ymd) => Date.parse(`${ymd}T00:00:00+07:00`);
 const hm = (s) => { const [h, m] = String(s).split(':').map(Number); return (h * 60 + m) * 60_000; };
@@ -79,16 +57,15 @@ export function createRunner({ convs, findLead, getSettings, send, sendTemplate,
   let timer = null;
   const mark = (it, t) => {
     const c = it.conv;
-    if (it.kind === 'followup') c.form.followUpsSent = (c.form.followUpsSent || 0) + 1;
-    else { c.reminders = { ...(c.reminders && c.reminders.day === it.day ? c.reminders : { day: it.day }), [it.kind]: t }; }
+    { c.reminders = { ...(c.reminders && c.reminders.day === it.day ? c.reminders : { day: it.day }), [it.kind]: t }; }
   };
   async function tick() {
     const S = getSettings();
     const all = typeof convs.peekAll === 'function' ? convs.peekAll() : convs._all(); // baca saja; yang diubah disimpan lewat save(c)
-    const items = [...due({ convs: all, findLead, S, now: now() }), ...dueReminders({ convs: all, findLead, S, now: now() })];
+    const items = [...dueReminders({ convs: all, findLead, S, now: now() })];
     for (const it of items) {
       const c = it.conv;
-      const label = it.kind === 'followup' ? 'Follow up DP' : it.kind === 'h1' ? 'Pengingat booking H-1' : 'Pengingat booking hari H';
+      const label = it.kind === 'h1' ? 'Pengingat booking H-1' : 'Pengingat booking hari H';
       if (it.blocked) {
         // Tandai sekali saja; tahap ini dilewati supaya tidak diulang tiap menit.
         mark(it, now());
@@ -107,7 +84,7 @@ export function createRunner({ convs, findLead, getSettings, send, sendTemplate,
           shown = templateNote(it.template.tpl, it.template.parameter);
         } else ({ waId } = await send(c.jid, it.text));
         const m = convs.addMessage(c, 'bot', shown, now());
-        Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: it.kind === 'followup' ? 'followup' : 'reminder', ...(it.template ? { template: it.template.name } : {}) });
+        Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: 'reminder', ...(it.template ? { template: it.template.name } : {}) });
         mark(it, now());
         convs.save(c);
         emit('message:new', { phone: c.phone, by: 'bot', type: 'text' });

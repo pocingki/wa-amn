@@ -19,7 +19,10 @@ Titik status di kanan atas menunjukkan sambungan WhatsApp: hijau = tersambung; a
 2. Pilih filter **Penanggung jawab → Tugas saya** untuk melihat lead yang ditugaskan kepada Anda. Angka di dalam kurung = jumlah tugas aktif.
 3. **Membalas customer:** buka Percakapan Masuk, pilih chat. Bila bot sedang menangani dan Anda ingin membalas sendiri, klik **Take over admin**. Setelah selesai, klik **Kembalikan ke bot**.
    - WhatsApp resmi hanya mengizinkan pesan bebas dalam **24 jam** sejak pesan terakhir customer. Lewat dari itu, tunggu customer menulis lagi.
-4. **Lead jadi transaksi:** buka lead di CRM → ubah **Tahap Follow-Up Hot Lead** ke **Won** saat DP lunas. Sistem otomatis mengajukan data ke Acesio bila data lengkap.
+4. **Booking lewat bot:** customer mengisi form data diri → bot mengirim **ringkasan booking + S&K** dengan tombol **Saya Setuju** / **Ubah Data** (atau customer membalas SETUJU) → bot mengirim info DP dan percakapan langsung dialihkan ke admin. Cek bukti transfer, lalu klik **Selesaikan percakapan** di Percakapan Masuk:
+   - **Sudah bayar DP** → lead menjadi **Calon Customer** (Won). Data diri, booking, S&K, dan waktu DP dikirim ke Acesio; admin Acesio memilih terapis dan jam. Saat jadwal dibuat, customer otomatis menerima konfirmasi jadwal + link Kritik & Saran (gratis bila masih dalam 24 jam; lewat dari itu Acesio meminta staf menghubungi manual).
+   - **Tidak jadi** → pilih alasan dan wajib isi catatan detail. Lead menjadi Lost dan catatannya tersimpan.
+   - Setelah itu percakapan kembali ke bot. Tidak ada balasan otomatis "bukti diterima" maupun pengingat DP otomatis.
 5. **Sore:** pastikan tidak ada lead "Perlu dibalas" yang tertinggal; isi tanggal dan catatan follow-up untuk besok.
 
 ## 3. Mengajukan data ke Acesio secara manual
@@ -55,9 +58,18 @@ Titik status di kanan atas menunjukkan sambungan WhatsApp: hijau = tersambung; a
 - Bila keluhan cocok dengan tanda bahaya: bot menyarankan segera ke IGD/dokter, **bot berhenti (admin mengambil alih)**, percakapan ditandai perlu perhatian, dan lead diberi label merah "Tanda bahaya". Segera hubungi customer.
 - Konsultasi gratis hanya lewat WhatsApp dari basis pengetahuan; bot selalu menyampaikan bahwa itu informasi awal dan customer bisa menghubungi admin. Bot tidak mendiagnosis, tidak menjanjikan kesembuhan, dan tidak menyarankan obat.
 
-## 3c. Template WhatsApp (pengingat H-1, form pernyataan, kritik & saran)
+## 3c. S&K, pesan DP, dan konfirmasi jadwal
 
-WhatsApp resmi hanya mengizinkan pesan bebas dalam 24 jam sejak pesan terakhir customer. Di luar itu harus memakai **template** yang disetujui Meta (berbayar per pesan).
+Diatur di **Pengaturan → Agen CRM**:
+- **Syarat & Ketentuan (wajib)**: teks pendek (maks 700 karakter), tampil di bawah ringkasan booking. Tidak bisa dimatikan dan tidak bisa dikosongkan setelah diisi. Setiap perubahan menjadi versi baru; versi dan teks yang disetujui tersimpan di lead per booking. Bila belum diisi, bot langsung mengalihkan booking ke admin.
+- **Pembayaran DP**: pesan setelah customer setuju S&K (nominal, rekening, QRIS).
+- **Konfirmasi jadwal + Kritik & Saran**: pesan yang dikirim Acesio saat jadwal dibuat. Placeholder: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}` `{link}`. Bila `{link}` tidak ditulis, link Kritik & Saran ditambahkan di akhir. Jangan sebut nama terapis.
+
+Tombol S&K memakai pesan interaktif Watzap (gratis dalam 24 jam). Bila gagal terkirim, bot mengirim teks biasa dan customer cukup membalas SETUJU.
+
+## 3d. Template WhatsApp (pengingat H-1)
+
+WhatsApp resmi hanya mengizinkan pesan bebas dalam 24 jam sejak pesan terakhir customer. Di luar itu harus memakai **template** yang disetujui Meta (berbayar per pesan). Saat ini hanya **pengingat H-1** yang memakai template (belum didaftarkan di Watzap); konfirmasi jadwal dan Kritik & Saran tidak pernah memakai template.
 
 1. Di dashboard Watzap: **WABA Official → Templates → Template baru**, kategori **Utility**, bahasa Indonesia. Tulis isi pesan dengan variabel bernama, misalnya `{{nama}}`, `{{tanggal}}`, `{{jam}}`. Variabel tidak boleh di awal/akhir pesan, tidak boleh berdampingan, dan wajib diberi contoh. Kirim dan tunggu status **Approved**.
 2. Di WA-AMN: **Pengaturan → Notifikasi & data → Template WhatsApp**. Isi nama template persis sama, bahasa (`id`), dan variabel satu per baris, misalnya:
@@ -66,16 +78,10 @@ WhatsApp resmi hanya mengizinkan pesan bebas dalam 24 jam sejak pesan terakhir c
    tanggal={tanggal}
    jam={jam}
    ```
-   Nilai yang tersedia: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}` `{admin}`, dan `{link}` untuk dua template form.
+   Nilai yang tersedia: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}` `{admin}`.
 3. Simpan, lalu pakai **Kirim uji** ke nomor Anda sendiri (mengirim 1 pesan template sungguhan, berbayar).
 
-- Pengingat H-1: dalam 24 jam dikirim sebagai pesan biasa (gratis); di luar 24 jam memakai template **pengingat H-1**. Tanpa template, pengingat tidak dikirim dan percakapan ditandai perlu perhatian (seperti sebelumnya).
-
-- Form pernyataan & kritik & saran: link dikirim oleh **Acesio** lewat WA-AMN (`POST /api/v1/messages`, izin `messages:send`). Dalam 24 jam dikirim sebagai pesan biasa; di luar 24 jam memakai template **form pernyataan** / **kritik & saran**. Tanpa template, kiriman ditolak dan Acesio menampilkan status **Gagal kirim** beserta alasannya.
-
-## 3d. Survei setelah kunjungan (dihapus)
-
-Survei kepuasan lama (balasan dua angka) sudah dihapus. Kepuasan customer kini dikumpulkan lewat **Kritik & Saran** di Acesio (bintang kepuasan layanan dan terapis, kritik, saran), yang dikirim otomatis setelah jadwal selesai. Data survei lama di lead tetap tersimpan, tetapi tidak ditampilkan lagi.
+Survei kepuasan lama dan Form Pernyataan (tanda tangan) sudah dihapus. Kepuasan customer dikumpulkan lewat **Kritik & Saran** di Acesio (kepuasan keseluruhan dan pelayanan admin saat booking), yang linknya ikut di pesan konfirmasi jadwal.
 
 ## 3e. Pendapatan lewat WhatsApp & KPI
 

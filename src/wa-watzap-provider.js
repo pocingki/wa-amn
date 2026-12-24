@@ -135,6 +135,14 @@ export function createWatzapProvider({ apiKey, webhookToken, baseUrl, host = '',
     return { waId: res?.messageId ? `watzap:${res.messageId}` : undefined };
   }
 
+  // Pesan bertombol (S&K). Langsung lewat API; gagal dilempar ke pemanggil (yang lalu mengirim teks biasa).
+  async function providerSendButtons(jid, text, buttons) {
+    await init();
+    const res = await api.sendButtons(phoneFromJid(jid), text, buttons);
+    if (res?.messageId) poller?.track(res.messageId, `watzap:${res.messageId}`);
+    return { waId: res?.messageId ? `watzap:${res.messageId}` : undefined };
+  }
+
   async function providerSendText(jid, text) {
     await init();
     try {
@@ -224,6 +232,7 @@ export function createWatzapProvider({ apiKey, webhookToken, baseUrl, host = '',
     _statusPoller: () => poller, // untuk tes
     sendText: providerSendText,
     sendTemplate: providerSendTemplate,
+    sendButtons: providerSendButtons,
     getAdapter: () => ({ provider: 'watzap', sendText: (jid, text) => providerSendText(jid, text), lidToPhone: async () => null }),
   };
 }

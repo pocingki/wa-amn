@@ -1,7 +1,7 @@
 // Percakapan Masuk: riwayat chat WA, filter, take over admin, kembalikan ke bot, pilih/hapus pesan, jadikan lead.
 import {
   $, api, send, esc, icon, chatHTML, bindChatMedia, popMenu, toast, fmtTime, previewText, debounce,
-  onEvent, loadSettings, getMe, isAdminRole, setActiveChat, confirmDialog, TYPE_LABEL,
+  onEvent, loadSettings, getMe, isAdminRole, setActiveChat, confirmDialog, modal, TYPE_LABEL, INP,
 } from '../lib.js';
 
 let S, list = [], phone = null, conv = null, sel = false, first = true, admin = true, sending = false, markingRead = false;
@@ -179,21 +179,18 @@ function renderHead() {
     <div class="flex-1 min-w-0"><div class="font-medium truncate c-title" tabindex="-1">${esc(nameOf(conv))}</div><div class="text-xs truncate">+${esc(conv.phone)} &middot; ${esc(state)}</div></div>
     <div class="head-actions">${sel
       ? `<span class="text-sm" role="status">${picked.size} dipilih</span><button type="button" data-a="del-sel" class="wa-hbtn" ${picked.size ? '' : 'disabled'}>Hapus</button><button type="button" data-a="cancel-sel" class="wa-hbtn">Batal</button>`
-      : `<button type="button" data-a="${conv.mode === 'bot' ? 'takeover' : 'tobot'}" class="wa-hbtn">${conv.mode === 'bot' ? 'Take over admin' : 'Kembalikan ke bot'}</button>
+      : `${isLead && conv.mode === 'admin' ? '<button type="button" data-a="finish" class="wa-hbtn wa-hbtn--primary">Selesaikan percakapan</button>' : ''}
+         <button type="button" data-a="${conv.mode === 'bot' ? 'takeover' : 'tobot'}" class="wa-hbtn">${conv.mode === 'bot' ? 'Take over admin' : 'Kembalikan ke bot'}</button>
          ${isLead ? '<a href="#/crm" class="wa-hbtn">Lihat di CRM</a>' : '<button type="button" data-a="to-lead" class="wa-hbtn">Jadikan lead</button>'}
          <button type="button" data-a="kebab" class="wa-hbtn" aria-label="Opsi percakapan" title="Opsi">${icon('dots')}</button>`}</div>`;
 }
 
 function renderAlert() {
-  const dp = conv.form?.dpState === 'proof';
-  const key = JSON.stringify([conv.needsAttention, conv.attentionReason, dp]);
+  const key = JSON.stringify([conv.needsAttention, conv.attentionReason]);
   if (key === kAlert) return;
   kAlert = key;
   $('#c-alert').innerHTML = conv.needsAttention
     ? `<div class="attn-banner" role="note">${icon('alert')}<span><b>Perlu perhatian</b>${conv.attentionReason ? ': ' + esc(conv.attentionReason) : ''}</span></div>` : '';
-  if (dp) {
-    $('#c-alert').insertAdjacentHTML('beforeend', `<div class="attn-banner" role="group" aria-label="Keputusan pembayaran DP"><span><b>Pembayaran DP</b>: apakah transfer sudah masuk?</span> <button type="button" data-a="dp-paid" class="wa-hbtn">Sudah masuk</button> <button type="button" data-a="dp-not" class="wa-hbtn">Belum masuk</button></div>`);
-  }
 }
 
 function renderBody() {
@@ -220,6 +217,34 @@ function renderFoot() {
 
 const reset = () => { kHead = kBody = ''; };
 
+const CANCEL_REASONS = ['Batal booking', 'Tidak membayar DP', 'Hanya bertanya', 'Jadwal tidak cocok', 'Lainnya'];
+// Selesaikan percakapan: sudah bayar DP (Calon Customer, diajukan ke Acesio) atau tidak jadi (keterangan wajib).
+function finishDialog() {
+  const at = phone;
+  const d = modal('Selesaikan percakapan', `
+    <fieldset class="space-y-2"><legend class="text-sm font-medium text-gray-800 mb-1">Hasil percakapan</legend>
+      <label class="flex gap-2 items-start"><input type="radio" name="outcome" value="paid" class="mt-1"><span><b>Sudah bayar DP</b><br><span class="text-xs text-gray-600">Customer menjadi Calon Customer. Data diri, booking, dan persetujuan S&amp;K dikirim ke Acesio untuk dicarikan terapis dan waktu terapi.</span></span></label>
+      <label class="flex gap-2 items-start"><input type="radio" name="outcome" value="cancelled" class="mt-1"><span><b>Tidak jadi</b><br><span class="text-xs text-gray-600">Tahap lead menjadi Lost. Tulis keterangan detail untuk catatan tim.</span></span></label>
+    </fieldset>
+    <div data-cancel hidden class="space-y-3">
+      <label class="block text-sm font-medium text-gray-800">Alasan<select name="reason" class="${INP} mt-1"><option value="">Pilih alasan</option>${CANCEL_REASONS.map((r) => `<option>${esc(r)}</option>`).join('')}</select></label>
+      <label class="block text-sm font-medium text-gray-800">Keterangan detail<textarea name="note" rows="3" maxlength="1000" class="${INP} mt-1" placeholder="Contoh: customer minta jadwal ulang bulan depan karena dinas"></textarea></label>
+    </div>
+    <p class="text-xs text-gray-600">Setelah diselesaikan, percakapan kembali ke ${esc(S.botName)}.</p>`, async (form) => {
+    const v = Object.fromEntries(new FormData(form));
+    if (!v.outcome) throw new Error('Pilih hasil percakapan');
+    if (v.outcome === 'cancelled' && !v.reason) throw new Error('Pilih alasan tidak jadi');
+    if (v.outcome === 'cancelled' && String(v.note || '').trim().length < 5) throw new Error('Tulis keterangan detail (minimal 5 karakter)');
+    const r = await send(`/api/conversations/${at}/finish`, { outcome: v.outcome, reason: v.reason, note: v.note });
+    if (phone === at) await loadConv();
+    toast(v.outcome === 'cancelled' ? 'Percakapan diselesaikan: tidak jadi'
+      : r?.acesio === 'sent' ? 'Calon Customer diajukan ke Acesio untuk dijadwalkan'
+        : 'Percakapan diselesaikan, tetapi pengajuan ke Acesio gagal. Dicoba ulang otomatis atau ajukan manual di CRM');
+  }, 'Selesaikan');
+  const box = d.form.querySelector('[data-cancel]');
+  d.form.addEventListener('change', (e) => { if (e.target.name === 'outcome') box.hidden = e.target.value !== 'cancelled'; });
+}
+
 async function onPane(e) {
   const a = e.target.closest('[data-a]');
   const row = e.target.closest('.msg-row');
@@ -239,14 +264,7 @@ async function onPane(e) {
         await loadConv();
         toast(a.dataset.a === 'takeover' ? 'Anda mengambil alih percakapan ini' : 'Percakapan dikembalikan ke bot');
         break;
-      case 'dp-paid': case 'dp-not': {
-        const paid = a.dataset.a === 'dp-paid';
-        if (!(await confirmDialog(paid ? 'DP sudah masuk?' : 'DP belum masuk?', paid ? 'Tahap lead menjadi Won dan data booking otomatis diajukan ke Acesio.' : 'Customer diberi tahu bahwa pembayaran belum diterima, lalu bot memegang chat lagi.', { okText: paid ? 'Ya, sudah masuk' : 'Ya, belum masuk' }))) return;
-        const r = await send(`/api/conversations/${phone}/dp`, { action: paid ? 'paid' : 'not_received' });
-        await loadConv();
-        toast(!paid ? 'Customer diberi tahu pembayaran belum masuk' : r?.acesio === 'sent' ? 'DP dikonfirmasi. Data booking sudah diajukan ke Acesio' : r?.acesio === 'failed' ? 'DP dikonfirmasi, tetapi pengajuan ke Acesio gagal. Dicoba ulang otomatis atau ajukan manual di CRM' : 'DP dikonfirmasi. Ajukan ke Acesio dari halaman CRM');
-        break;
-      }
+      case 'finish': finishDialog(); break;
       case 'to-lead': await toLead(); break;
       case 'kebab': {
         const items = [];

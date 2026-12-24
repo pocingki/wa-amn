@@ -21,7 +21,7 @@ test('template: validasi nama/variabel, isi parameter dari placeholder, kosong -
   assert.throws(() => sanitizeTemplate({ name: 'ok', params: { nama: '' } }, 'x'), /belum diberi nilai/);
   const t = sanitizeTemplate({ name: 'pengingat_booking', language: 'id', params: { nama: '{nama}', waktu: '{tanggal} pukul {jam}', layanan: '{layanan}' } }, 'x');
   assert.deepEqual(buildParameter(t, { nama: 'Budi', tanggal: 'Senin', jam: '10:00', layanan: '' }), { nama: 'Budi', waktu: 'Senin pukul 10:00', layanan: '-' });
-  assert.equal(templateOf({ waTemplates: { feedbackForm: { name: '' } } }, 'feedbackForm'), null);
+  assert.equal(templateOf({ waTemplates: { reminderH1: { name: '' } } }, 'reminderH1'), null);
   assert.match(templateNote(t, { nama: 'Budi' }), /^\[Template pengingat_booking\] nama: Budi/);
 });
 
@@ -35,6 +35,21 @@ test('[MOCK Watzap] sendTemplate: body sesuai dokumentasi (template_name, templa
   assert.equal(body.template_language, 'id');
   assert.deepEqual(body.parameter, [{ nama: 'Budi' }]);
   assert.equal(body.phone_no, '6281200000001');
+});
+
+test('[MOCK Watzap] sendButtons: POST /interactive_messages action send_buttons (bentuk SDK resmi); validasi judul', async () => {
+  let body = null;
+  const api = createWatzapApi({ apiKey: 'kunci-uji', fetchImpl: async (url, init) => { body = { url, ...JSON.parse(init.body) }; return new Response(JSON.stringify({ status: '200', data: { wamid: 'wamid.BUTTONSABCDEF' } }), { status: 200 }); } });
+  const r = await api.sendButtons('6281200000001', 'Setuju S&K?', [{ id: 'sk_setuju', title: 'Saya Setuju' }, { id: 'sk_ubah', title: 'Ubah Data' }]);
+  assert.equal(r.messageId, 'wamid.BUTTONSABCDEF');
+  assert.match(body.url, /\/interactive_messages$/);
+  assert.equal(body.action, 'send_buttons');
+  assert.equal(body.api_key, 'kunci-uji');
+  assert.equal(body.phone_no, '6281200000001');
+  assert.equal(body.body, 'Setuju S&K?');
+  assert.deepEqual(body.buttons, [{ id: 'sk_setuju', title: 'Saya Setuju' }, { id: 'sk_ubah', title: 'Ubah Data' }]);
+  await assert.rejects(api.sendButtons('6281200000001', 'x', [{ id: 'a', title: 'Judul yang terlalu panjang sekali' }]), /20 byte/);
+  await assert.rejects(api.sendButtons('6281200000001', 'x', []), /1-3/);
 });
 
 test('pengingat H-1: dalam 24 jam pesan biasa; di luar 24 jam pakai template bila diatur, tanpa template ditandai perlu perhatian', async () => {

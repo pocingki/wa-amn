@@ -77,6 +77,11 @@ export function makeRealDeps(send) {
   const { ai, quota } = makeRealAi();
   return {
     send,
+    sendButtons: async (jid, text, buttons) => {
+      const w = await import('./whatsapp.js');
+      if (typeof w.sendButtons !== 'function') throw new Error('tombol tidak didukung');
+      return w.sendButtons(jid, text, buttons);
+    },
     now: Date.now,
     sleep: process.env.BOT_NO_DELAY ? () => Promise.resolve() : (ms) => new Promise((r) => setTimeout(r, ms)),
     convs: convStore,
@@ -359,7 +364,7 @@ export async function processIncoming(msg, d) {
       if (x.consumed) {
         agentX = x;
         p = { ...p, replies: x.replies, attention: null, referensi: x.referensi || p.referensi };
-      } else if (conv.form?.stage === 'collecting' || (conv.form?.stage === 'done' && conv.form?.dpState === 'awaiting')) {
+      } else if (conv.form?.stage === 'collecting' || conv.form?.stage === 'terms') {
         p = { ...p, replies: [...p.replies.filter((r) => !['question', 'reask', 'completion'].includes(r.kind)), ...(x.append ? x.replies : [])] };
       }
     } catch (e) {
@@ -405,10 +410,14 @@ export async function processIncoming(msg, d) {
     }
     let sentOk = false;
     try {
-      const { waId } = await sendRetry(d, conv.jid, r.text);
+      let waId, withButtons = false;
+      if (r.buttons && d.sendButtons) {
+        // Pesan bertombol (S&K). Gagal -> kirim sebagai teks biasa; teksnya sudah memuat petunjuk "balas SETUJU".
+        try { ({ waId } = await d.sendButtons(conv.jid, r.text, r.buttons)); withButtons = true; } catch { ({ waId } = await sendRetry(d, conv.jid, r.text)); }
+      } else ({ waId } = await sendRetry(d, conv.jid, r.text));
       sentOk = true;
       const m = d.convs.addMessage(conv, 'bot', r.text, d.now());
-      Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: r.kind, fieldId: r.fieldId });
+      Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: r.kind, fieldId: r.fieldId }, withButtons ? { buttons: r.buttons.map((b) => b.title) } : {});
       waIdToKey.set(waId, key);
       r.commit(conv);
       if (ai?.meta) { const em = applyAiMeta(d, conv, msg, ai.meta, now); if (em) attention = em; }
@@ -440,10 +449,12 @@ export async function processIncoming(msg, d) {
     }
   }
 
-  // Formulir lengkap dan penutup terkirim: minta admin menindaklanjuti DP.
-  if (agentX?.attention && conv.form?.stage === 'done') {
-    attention = { reason: agentX.attention };
-    setAttention(d, conv, agentX.attention, now);
+  // Formulir/S&K selesai dan balasannya terkirim: minta admin menindaklanjuti.
+  if (agentX?.attention && ['done', 'terms'].includes(conv.form?.stage)) {
+    // Peringatan lain dari langkah ini (mis. QRIS gagal terkirim) tetap disebut.
+    const extra = attention?.reason && / /.test(attention.reason) && attention.reason !== agentX.attention ? `. ${attention.reason}` : '';
+    attention = { reason: agentX.attention + extra };
+    setAttention(d, conv, attention.reason, now);
   }
 
   // Sinkron nama/data/referensi ke lead. lead.phone TIDAK pernah diisi dari teks pelanggan.
@@ -463,7 +474,12 @@ export async function processIncoming(msg, d) {
     if (waNow && blankName(patch.name ?? lead.name)) patch.name = waNow;
     // Formulir selesai: nama dari formulir (customer baru) atau dari Acesio (customer lama) menggantikan nama kontak WA.
     // Nama kontak WA tetap tersimpan di waName sebagai cadangan.
-    if (conv.form?.stage === 'done' && agentX?.patch?.name) patch.name = agentX.patch.name;
+    if (['done', 'terms'].includes(conv.form?.stage) && agentX?.patch?.name) patch.name = agentX.patch.name;
+    // Persetujuan S&K (per booking): disimpan di lead sebagai bukti, beserta versi dan teks yang disetujui.
+    if (agentX?.terms && conv.form?.terms === agentX.terms) {
+      patch.termsAccepted = agentX.terms;
+      patch.termsHistory = [...(Array.isArray(lead.termsHistory) ? lead.termsHistory : []), agentX.terms].slice(-20);
+    }
     if (Object.keys(patch).length) {
       d.leads.update(lead.id, patch);
       lead = findLead(d, msg.phone, msg.lid) || lead;

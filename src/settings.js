@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { load, save } from './jsonfile.js';
 import { hasAiKey, hasVisionKey } from './ai-secret.js';
-import { AGENT_DEFAULTS } from './crm-agent.js';
+import { AGENT_DEFAULTS, TERMS_MAX } from './crm-agent.js';
 import { TEMPLATE_DEFAULTS, sanitizeTemplates } from './wa-templates.js';
 import { KPI_TARGET_DEFAULTS, sanitizeKpiTargets } from './kpi.js';
 import { normalizeHex, checkBase } from '../public/assets/js/brand-color.js';
@@ -296,19 +296,32 @@ function cleanRequired(list, base) {
 }
 
 // ---- agen CRM ----
-function cleanAgent(p, base) {
+// load = membaca file tersimpan: teks/versi S&K diambil apa adanya (tanpa validasi wajib, versi tidak dinaikkan).
+const OLD_DP_DEFAULT = 'Terima kasih, data Anda sudah lengkap. Untuk mengamankan jadwal Anda, silakan bayar DP{nominal}.\n{rekening}\nSetelah membayar, kirim bukti pembayaran di chat ini ya.';
+function cleanAgent(p, base, load = false) {
   const b = { ...AGENT_DEFAULTS, ...(base || {}) };
   const x = p && typeof p === 'object' ? p : {};
   const o = { ...b };
   if ('enabled' in x) o.enabled = !!x.enabled;
   for (const k of ['askBooking', 'autoSubmit']) if (k in x) o[k] = !!x[k];
   if ('remindersEnabled' in x) o.remindersEnabled = !!x.remindersEnabled;
-  for (const k of ['formIntro', 'dpMessage', 'proofMessage', 'dpNotReceivedMessage', 'reminderH1Message', 'reminderH0Message']) if (k in x) o[k] = str(x[k], 1000) || AGENT_DEFAULTS[k];
+  for (const k of ['formIntro', 'dpMessage', 'scheduleMessage', 'reminderH1Message', 'reminderH0Message']) if (k in x) o[k] = str(x[k], 1000) || AGENT_DEFAULTS[k];
+  if (load) {
+    o.termsText = str(x.termsText, TERMS_MAX);
+    o.termsVersion = clampInt(x.termsVersion, 0, 1e6, 0);
+    o.termsUpdatedAt = Number(x.termsUpdatedAt) || 0;
+    if (o.dpMessage === OLD_DP_DEFAULT) o.dpMessage = AGENT_DEFAULTS.dpMessage; // pesan DP bawaan lama -> bawaan baru
+  } else if ('termsText' in x) {
+    // S&K wajib: tidak boleh dikosongkan. Teks berubah -> versi naik (persetujuan lama tetap menyimpan teks versinya).
+    const t = String(x.termsText ?? '').replace(/\r\n/g, '\n').trim();
+    if (!t && String(b.termsText || '').trim()) throw err('VALIDATION', 'Teks S&K wajib diisi (tidak boleh dikosongkan).');
+    if (t.length > TERMS_MAX) throw err('VALIDATION', `Teks S&K maksimal ${TERMS_MAX} karakter.`);
+    if (t && t !== String(b.termsText || '').trim()) { o.termsText = t; o.termsVersion = (Number(b.termsVersion) || 0) + 1; o.termsUpdatedAt = Date.now(); }
+  }
+  for (const k of ['proofMessage', 'dpNotReceivedMessage', 'followUpDelaysMinutes', 'followUpMessages']) delete o[k]; // fitur lama (dihapus)
   if ('dpAmount' in x) o.dpAmount = str(x.dpAmount, 60);
   if ('bankAccounts' in x) o.bankAccounts = str(x.bankAccounts, 600);
   for (const k of ['reminderH1Time', 'reminderH0Time']) if (k in x) o[k] = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(x[k]).trim()) ? String(x[k]).trim() : AGENT_DEFAULTS[k];
-  if (Array.isArray(x.followUpDelaysMinutes)) o.followUpDelaysMinutes = [clampInt(x.followUpDelaysMinutes[0], 5, 10080, AGENT_DEFAULTS.followUpDelaysMinutes[0])];
-  if (Array.isArray(x.followUpMessages)) o.followUpMessages = [str(x.followUpMessages[0], 1000) || AGENT_DEFAULTS.followUpMessages[0]];
   return o;
 }
 
@@ -440,7 +453,7 @@ function normalize(saved) {
   s.waTemplates = Object.fromEntries(Object.entries(TEMPLATE_DEFAULTS).map(([k, d]) => [k, { ...d, ...obj(obj(saved.waTemplates)[k]) }]));
   s.ai = cleanAi(saved.ai, DEFAULTS.ai, false);
   s.aiVision = cleanAiVision(saved.aiVision, DEFAULTS.aiVision, false);
-  s.crmAgent = cleanAgent(saved.crmAgent, DEFAULTS.crmAgent);
+  s.crmAgent = cleanAgent(saved.crmAgent, DEFAULTS.crmAgent, true);
   s.knowledge = cleanKnowledge(saved.knowledge, false);
   s.greetingWords = Array.isArray(saved.greetingWords) ? cleanGreetingWords(saved.greetingWords) : [...DEFAULTS.greetingWords];
   s.phoneFormat = PHONE_FORMATS.includes(saved.phoneFormat) ? saved.phoneFormat : DEFAULTS.phoneFormat;

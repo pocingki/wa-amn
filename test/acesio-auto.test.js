@@ -120,32 +120,51 @@ test('klien Acesio: layanan, slot, status lewat HTTP', async () => {
   assert.equal(s.x1.status, 'pending');
 });
 
-test('keputusan admin atas bukti bayar: Sudah masuk -> Won + terajukan ke Acesio; Belum masuk -> customer diberi tahu, bot kembali', async () => {
+test('Selesaikan percakapan: sudah bayar DP -> Calon Customer + diajukan (S&K, DP, booking ID); booking berikutnya diajukan lagi; tidak jadi wajib keterangan', async () => {
   const C = await import('../src/conversations.js');
   const botApi = await import('../src/api/bot.js');
   settings.update({ crmAgent: { enabled: true, autoSubmit: true } });
-  const callDp = async (phone, action, sent) => {
+  const finish = async (phone, body) => {
     const out = { status: 0, json: null };
-    const ctx = { sendJSON(r, c, b) { out.status = c; out.json = b; }, readBody: async () => ({ action }), user: { name: 'Rina', role: 'admin' }, audit() {}, requireRole: () => true, sendText: async (j, t) => (sent.push(t), { waId: 'w' }) };
-    await botApi.handle({ method: 'POST', headers: {} }, {}, new URL(`/api/conversations/${phone}/dp`, 'http://x'), ctx);
+    const ctx = { sendJSON(r, c, b) { out.status = c; out.json = b; }, readBody: async () => body, user: { name: 'Rina', role: 'admin' }, audit() {}, requireRole: () => true, revenueDeps: { chat: async () => ({ ok: false }), getKey: () => '', getMedia: () => null } };
+    await botApi.handle({ method: 'POST', headers: {} }, {}, new URL(`/api/conversations/${phone}/finish`, 'http://x'), ctx);
     return out;
   };
   posted.length = 0;
-  const l = lead({ hotStage: 'Follow Up' });
+  const terms = { version: 2, text: '1. DP hangus', summary: 'Nama: Tes', at: Date.now() - 60_000, via: 'tombol', bookingId: 'bk-1' };
+  const l = lead({ hotStage: 'Follow Up', termsAccepted: terms });
   const c = C.getOrCreate(l.phone, l.phone + '@s.whatsapp.net', 'Tes').conv;
-  const sent = [];
-  assert.equal((await callDp(l.phone, 'paid', sent)).status, 409, 'tanpa bukti bayar ditolak');
-  c.mode = 'admin'; c.form = { stage: 'done', dpState: 'proof' }; c.needsAttention = true; c.attentionReason = 'Bukti';
-  let r = await callDp(l.phone, 'not_received', sent);
+  C.addMessage(c, 'customer', 'Saya Setuju', Date.now() - 60_000);
+  c.mode = 'admin'; c.form = { stage: 'done', dpState: 'admin', bookingId: 'bk-1', terms }; c.needsAttention = true;
+  assert.equal((await finish(l.phone, { outcome: 'x' })).status, 400);
+  let r = await finish(l.phone, { outcome: 'paid' });
+  assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.acesio, 'sent');
+  let cur = store.all().find((x) => x.id === l.id);
+  assert.equal(cur.hotStage, 'Won');
+  assert.equal(cur.bookingOutcome.outcome, 'paid');
+  assert.equal(cur.bookingId, 'bk-1');
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].data.booking_id, 'bk-1');
+  assert.equal(posted[0].data.terms_version, 2);
+  assert.equal(posted[0].data.terms_text, '1. DP hangus');
+  assert.ok(posted[0].data.dp_paid_at && posted[0].data.last_customer_at);
+  assert.equal(c.mode, 'bot'); assert.equal(c.form, null); assert.equal(c.needsAttention, false);
+  // booking berikutnya (ID baru): boleh diajukan lagi walau booking sebelumnya sudah terkirim
+  c.mode = 'admin'; c.form = { stage: 'done', dpState: 'admin', bookingId: 'bk-2' };
+  r = await finish(l.phone, { outcome: 'paid' });
+  assert.equal(r.json.acesio, 'sent');
+  assert.equal(posted.length, 2); assert.equal(posted[1].data.booking_id, 'bk-2');
+  // tidak jadi: alasan + keterangan wajib, tahap Lost, catatan tersimpan, tidak diajukan
+  const l2 = lead({ hotStage: 'Follow Up' });
+  const c2 = C.getOrCreate(l2.phone, l2.phone + '@s.whatsapp.net', 'Tes2').conv;
+  c2.mode = 'admin';
+  assert.equal((await finish(l2.phone, { outcome: 'cancelled', reason: 'Batal booking', note: '' })).status, 400);
+  assert.equal((await finish(l2.phone, { outcome: 'cancelled', reason: 'Apa saja', note: 'cukup panjang' })).status, 400);
+  r = await finish(l2.phone, { outcome: 'cancelled', reason: 'Jadwal tidak cocok', note: 'Minta jadwal bulan depan' });
   assert.equal(r.status, 200);
-  assert.equal(sent.length, 1); assert.match(sent[0], /belum kami terima/);
-  assert.equal(c.mode, 'bot'); assert.equal(c.form.dpState, 'awaiting'); assert.equal(c.needsAttention, false);
-  assert.equal(posted.length, 0, 'belum masuk: tidak diajukan');
-  c.mode = 'admin'; c.form.dpState = 'proof';
-  r = await callDp(l.phone, 'paid', sent);
-  assert.equal(r.status, 200); assert.equal(r.json.acesio, 'sent');
-  assert.equal(store.all().find((x) => x.id === l.id).hotStage, 'Won');
-  assert.equal(posted.length, 1, 'data booking terkirim ke Acesio');
-  assert.equal(c.form.dpState, 'paid');
-  assert.equal((await callDp(l.phone, 'paid', sent)).status, 409, 'tidak bisa diputuskan dua kali');
+  cur = store.all().find((x) => x.id === l2.id);
+  assert.equal(cur.hotStage, 'Lost');
+  assert.match(cur.notes.at(-1).text, /Tidak jadi: Jadwal tidak cocok\] Minta jadwal bulan depan/);
+  assert.equal(c2.mode, 'bot');
+  assert.equal(posted.length, 2, 'tidak jadi: tidak diajukan');
 });

@@ -1,4 +1,4 @@
-// Template WhatsApp resmi (Watzap WABA) untuk pesan di luar jendela 24 jam: pengingat H-1, form pernyataan, kritik & saran.
+// Template WhatsApp resmi (Watzap WABA) untuk pesan di luar jendela 24 jam: pengingat H-1 (belum didaftarkan ke Watzap).
 // Template dibuat & disetujui Meta di dashboard Watzap (WABA Official -> Templates, kategori Utility).
 // Di WA-AMN hanya disimpan: nama template, bahasa, dan pemetaan variabel bernama -> nilai (boleh memakai placeholder
 // {nama} {tanggal} {jam} {layanan} {klinik} {admin}).
@@ -6,13 +6,11 @@
 //   { api_key, phone_no, template_name, template_language, parameter: [{ <variabel>: <nilai> }] }
 // ASUMSI: autentikasi template sama dengan endpoint teks (api_key) — endpoint teks sudah terbukti nyata; template belum diuji nyata.
 
-// consentForm / feedbackForm: link Form Pernyataan dan Kritik & Saran yang dikirim Acesio lewat /api/v1/messages (placeholder {link}).
-export const TEMPLATE_KINDS = ['reminderH1', 'consentForm', 'feedbackForm'];
-export const TEMPLATE_LABELS = { reminderH1: 'pengingat H-1', consentForm: 'form pernyataan', feedbackForm: 'kritik & saran' };
+// Konfirmasi jadwal + Kritik & Saran dari Acesio sengaja TANPA template: hanya dikirim gratis dalam 24 jam.
+export const TEMPLATE_KINDS = ['reminderH1'];
+export const TEMPLATE_LABELS = { reminderH1: 'pengingat H-1' };
 export const TEMPLATE_DEFAULTS = {
   reminderH1: { name: '', language: 'id', params: {} },
-  consentForm: { name: '', language: 'id', params: {} },
-  feedbackForm: { name: '', language: 'id', params: {} },
 };
 const NAME_RE = /^[a-z0-9_]{1,512}$/; // aturan nama template Meta
 const VAR_RE = /^[a-z0-9_]{1,60}$/; // aturan variabel bernama Watzap/Meta

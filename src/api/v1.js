@@ -10,10 +10,11 @@ import { normPhone } from '../bot-validate.js';
 import { emit } from '../events.js';
 import * as retention from '../retention.js';
 import * as visits from '../patient-visits.js';
-import { templateOf, buildParameter, templateNote } from '../wa-templates.js';
+import { agentCfg } from '../crm-agent.js';
 
-// Template yang boleh diminta aplikasi lewat /api/v1/messages (pesan di luar jendela 24 jam WhatsApp resmi).
-const APP_TEMPLATES = ['consentForm', 'feedbackForm'];
+// Jenis pesan bawaan yang teksnya diatur di Pengaturan WA-AMN (bukan dikirim aplikasi). Hanya pesan biasa dalam
+// jendela 24 jam (gratis); di luar itu ditolak 409 WINDOW_CLOSED, TIDAK memakai template berbayar.
+const APP_KINDS = ['scheduleConfirm'];
 const WINDOW_MS = 23.5 * 3600_000;
 const lastCustomerAt = (conv) => {
   let t = 0;
@@ -116,15 +117,16 @@ async function sendMessage(ctx, b) {
   if (!isObj(b)) return bad('Body harus berupa objek JSON');
   const phone = normPhone(b.phone);
   if (!phone) return bad('Nomor tidak valid (8-15 digit)');
-  const text = String(b.text ?? '').trim();
+  // kind (opsional): pesan bawaan WA-AMN. scheduleConfirm = konfirmasi jadwal + link Kritik & Saran; teks dari
+  // Pengaturan > Agen CRM, diisi dari vars ({nama} {tanggal} {jam} {layanan} {link}). Tanpa kind: `text` apa adanya.
+  const kind = b.kind == null || b.kind === '' ? null : String(b.kind);
+  if (kind && !APP_KINDS.includes(kind)) return bad(`kind harus salah satu dari: ${APP_KINDS.join(', ')}`);
+  const vars = {};
+  if (isObj(b.vars)) for (const [k, v] of Object.entries(b.vars).slice(0, 12)) if (/^[a-z]{1,20}$/.test(k)) vars[k] = String(v ?? '').replace(/[\r\n]+/g, ' ').slice(0, 300);
+  const S0 = settings.get();
+  const text = kind ? kindText(kind, vars, S0) : String(b.text ?? '').trim();
   if (!text) return bad('Pesan kosong');
   if (text.length > 4000) return bad('Pesan terlalu panjang (maks 4000 karakter)');
-  // template (opsional): jenis template Watzap untuk dipakai bila customer belum chat dalam 24 jam terakhir.
-  // vars: nilai placeholder template ({nama} {tanggal} {jam} {link} ...). Dalam 24 jam, `text` dikirim apa adanya (gratis).
-  const tplKind = b.template == null || b.template === '' ? null : String(b.template);
-  if (tplKind && !APP_TEMPLATES.includes(tplKind)) return bad(`template harus salah satu dari: ${APP_TEMPLATES.join(', ')}`);
-  const vars = {};
-  if (isObj(b.vars)) for (const [k, v] of Object.entries(b.vars).slice(0, 12)) if (/^[a-z]{1,20}$/.test(k)) vars[k] = String(v ?? '').slice(0, 300);
 
   let conv = C.get(phone);
   const lead = findLead(phone, conv);
@@ -133,31 +135,24 @@ async function sendMessage(ctx, b) {
 
   const jid = conv?.jid || `${phone}@s.whatsapp.net`;
   const dry = process.env.CONNECT_DRY_RUN === '1';
-  const S = settings.get();
-  const inWindow = !!conv && Date.now() - lastCustomerAt(conv) <= WINDOW_MS;
-  const tpl = tplKind && !inWindow ? templateOf(S, tplKind) : null;
-  if (tplKind && !inWindow && !tpl) {
+  const last = lastCustomerAt(conv);
+  if (kind && (!last || Date.now() - last > WINDOW_MS)) {
     connect.refundMessageQuota(ctx.app.id);
-    return err(409, 'TEMPLATE_REQUIRED', 'Customer belum chat dalam 24 jam terakhir, dan template WhatsApp untuk pesan ini belum diatur di WA-AMN (Pengaturan > Template WhatsApp).');
+    return { status: 409, body: { error: 'Customer belum chat dalam 24 jam terakhir: pesan gratis tidak bisa dikirim. Hubungi customer secara manual.', code: 'WINDOW_CLOSED', last_customer_at: last ? new Date(last).toISOString() : null } };
   }
-  const via = tpl ? 'template' : 'text';
-  let stored = text;
+  const via = 'text';
+  const stored = text;
   let waId;
-  if (dry) {
-    waId = `dry-${randomUUID().slice(0, 8)}`;
-    if (tpl) stored = templateNote(tpl, buildParameter(tpl, { klinik: S.brandName || '', ...vars }));
-  } else {
+  if (dry) waId = `dry-${randomUUID().slice(0, 8)}`;
+  else {
     try {
-      if (tpl) {
-        const param = buildParameter(tpl, { klinik: S.brandName || '', admin: S.adminName || '', ...vars });
-        const sendT = ctx.sendTemplate || (await import('../whatsapp.js')).sendTemplate;
-        ({ waId } = (await sendT(jid, tpl.name, tpl.language, param)) || {});
-        stored = templateNote(tpl, param);
-      } else {
-        const send = ctx.sendText || (await import('../whatsapp.js')).sendText;
-        ({ waId } = (await send(jid, text)) || {});
-      }
+      const send = ctx.sendText || (await import('../whatsapp.js')).sendText;
+      ({ waId } = (await send(jid, text)) || {});
     } catch (e) {
+      if (e?.code === 'WINDOW_CLOSED') {
+        connect.refundMessageQuota(ctx.app.id);
+        return err(409, 'WINDOW_CLOSED', 'Jendela 24 jam WhatsApp sudah tertutup. Hubungi customer secara manual.');
+      }
       const unavailable = e?.code === 'WA_NOT_CONNECTED' || e?.code === 'RATE_LIMIT_TIMEOUT';
       connect.refundMessageQuota(ctx.app.id);
       ctx.audit('v1.message.gagal', { phone, kode: e?.code || 'ERR' });
@@ -176,6 +171,21 @@ async function sendMessage(ctx, b) {
   emit('message:new', { phone, by: 'bot', type: 'text' });
   ctx.audit('v1.message.kirim', { phone, app: ctx.app.app, via, dryRun: dry || undefined });
   return okRes({ ok: true, waId: waId || null, conversation: phone, dryRun: dry, via });
+}
+
+const LONG_DAY = (ymd) => {
+  const t = Date.parse(`${ymd}T12:00:00+07:00`);
+  return Number.isNaN(t) ? ymd : new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' }).format(new Date(t));
+};
+/** Teks pesan bawaan dari Pengaturan. Tanggal YYYY-MM-DD ditulis lengkap; {link} wajib ada (ditambahkan bila tidak ada di teks). */
+export function kindText(kind, vars, S) {
+  if (kind !== 'scheduleConfirm') return '';
+  const A = agentCfg(S);
+  const v = { klinik: S?.brandName || '', ...vars };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v.tanggal || '')) v.tanggal = LONG_DAY(v.tanggal);
+  let t = String(A.scheduleMessage || '');
+  if (v.link && !/\{link\}/i.test(t)) t += '\n\nKritik & saran: {link}';
+  return t.replace(/\{(nama|tanggal|jam|layanan|klinik|link)\}/gi, (_, k) => v[k.toLowerCase()] || '').replace(/[ \t]{2,}/g, ' ').replace(/ ([,.])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function postEvent(ctx, b) {

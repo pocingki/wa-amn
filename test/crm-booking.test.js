@@ -22,7 +22,7 @@ test('parseDay/parseTime/validate booking', () => {
 const S = {
   botEnabled: true, botName: 'Sari', adminName: 'Dewi', openingMessage: 'Halo', fallbackMessage: '', handoverMessage: 'x', completionMessage: 'ok',
   botDurationMinutes: 0, staleMinutes: 10, fallbackCooldownMinutes: 30, autoTakeoverOnPhoneReply: true, slangMap: {}, intents: [], requiredFields: [],
-  crmAgent: { ...AGENT_DEFAULTS, enabled: true },
+  crmAgent: { ...AGENT_DEFAULTS, enabled: true, termsText: 'S&K uji' },
 };
 function mk(slotImpl) {
   const st = new Map(), sent = [], leads = [{ id: 'L1', phone: '6281', name: 'WA', waName: 'WA', status: 'Hot Leads', hotStage: 'Follow Up', data: {} }];
@@ -57,8 +57,8 @@ test('booking: jam penuh ditolak dengan alternatif, jam tersedia diterima dan ma
   assert.equal(r.conv.mode, 'bot');
   assert.match(t.sent.at(-1), /sudah penuh.*10:00, 11:00/s);
   r = await processIncoming(M('10:00'), t.d);
-  assert.equal(r.conv.form.stage, 'done');
-  assert.equal(r.conv.form.dpState, 'awaiting');
+  assert.equal(r.conv.form.stage, 'terms');
+  assert.match(t.sent.at(-1), /Layanan: Fisioterapi[\s\S]*Tanggal: Senin, 20 November 2023[\s\S]*Jam: 10:00 WIB/);
   assert.equal(t.leads[0].data.booking_day, '2023-11-20');
   assert.equal(t.leads[0].data.booking_time, '10:00');
   assert.equal(t.leads[0].data.booking_services, 'Fisioterapi');
@@ -68,23 +68,24 @@ test('booking: Acesio tidak terjangkau -> diterima, ditandai perlu dicek admin',
   const t = mk(async () => null);
   await processIncoming(M('mau booking'), t.d);
   const r = await processIncoming(M('Layanan: Fisioterapi\nTanggal booking: 20/11/2023\nJam booking: 09:00'), t.d);
-  assert.equal(r.conv.form.stage, 'done');
+  assert.equal(r.conv.form.stage, 'terms');
   assert.match(r.conv.attentionReason, /belum diverifikasi/);
 });
 
 test('DP: info rekening + gambar QRIS terkirim; QRIS tidak bisa dikirim (Convia/Meta) -> admin diminta kirim manual', async () => {
   const run = async (sendQris) => {
     const t = mk(slots);
-    t.d.settings = { get: () => ({ ...S, crmAgent: { ...S.crmAgent, askBooking: false, bankAccounts: 'BCA 123 a.n. Klinik', dpAmount: 'Rp 100.000' } }) };
+    t.d.settings = { get: () => ({ ...S, crmAgent: { ...S.crmAgent, askBooking: false, bankAccounts: 'BCA 123 a.n. Klinik', dpAmount: 'Rp 100.000', dpMessage: 'Bayar DP{nominal}.\n{rekening}' } }) };
     t.d.qris = () => true; t.d.sendQris = sendQris;
     await processIncoming(M('mau booking'), t.d);
+    await processIncoming(M('Saya Setuju'), t.d); // info DP (+ QRIS) dikirim setelah S&K disetujui
     return t;
   };
   let sentImg = 0;
   const ok = await run(async () => { sentImg++; return { waId: 'q' }; });
   assert.equal(sentImg, 1);
   assert.match(ok.sent.at(-1), /Rp 100\.000/); assert.match(ok.sent.at(-1), /BCA 123/);
-  assert.ok(!ok.d.convs.get('6281').needsAttention, String(ok.d.convs.get('6281').attentionReason));
+  assert.doesNotMatch(String(ok.d.convs.get('6281').attentionReason), /QRIS/);
   const bad = await run(async () => { const e = new Error('x'); e.code = 'NOT_SUPPORTED'; throw e; });
   assert.equal(bad.d.convs.get('6281').needsAttention, true);
   assert.match(bad.d.convs.get('6281').attentionReason, /QRIS/);

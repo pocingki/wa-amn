@@ -76,6 +76,12 @@ Kirim teks WhatsApp transaksional.
 ```json
 { "phone": "081234567890", "text": "Booking Anda dikonfirmasi ...", "name": "Siti" }
 ```
+Atau pesan berjenis tetap, yang teksnya disusun WA-AMN dari Pengaturan:
+```json
+{ "phone": "081234567890", "name": "Siti", "kind": "scheduleConfirm",
+  "vars": { "nama": "Siti", "tanggal": "2026-12-25", "jam": "10:00", "layanan": "Terapi Punggung", "link": "https://acesio.contoh.id/f/..." } }
+```
+- `kind: "scheduleConfirm"`: konfirmasi jadwal + link Kritik & Saran (Pengaturan → Agen CRM). Hanya dikirim bila customer chat dalam 23,5 jam terakhir; selain itu `409 WINDOW_CLOSED` dengan `last_customer_at`, kuota tidak terpakai, dan tidak ada template berbayar.
 - `text` 1-4000 karakter. Nomor diblokir (`/api/leads/:id/block`) -> `403 BLOCKED`.
 - Melewati antrean kirim dan batas laju yang sama dengan bot (`sendRateLimitPerMinute`), ditambah batas harian per kunci -> `429 RATE_LIMIT`.
 - WhatsApp belum terhubung -> `503 WA_UNAVAILABLE` (aplikasi mencoba lagi nanti).

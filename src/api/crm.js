@@ -382,13 +382,25 @@ async function submitToAcesio(cur, ctx, sel = {}) {
   const selection = sel.fields !== undefined || sel.includeNote !== undefined ? 'dipilih' : (sel.mode || 'semua');
   const cid = randomUUID(); // correlation ID: dikirim ke Acesio, dicatat di log, audit, dan respons
   const timeoutMs = Math.min(60000, Math.max(1000, Number(process.env.ACESIO_TIMEOUT_MS) || 10000));
+  // Data booking dari WA (selalu ikut, tidak tergantung pilihan kolom): ID booking, DP, persetujuan S&K, dan
+  // waktu pesan terakhir customer (Acesio menghitung sisa jendela 24 jam untuk pesan konfirmasi jadwal gratis).
+  const conv = l.phone ? C.get(String(l.phone).replace(/\D/g, '')) : null;
+  let lastCustomerAt = 0;
+  for (const m of conv?.messages || []) if (m.by === 'customer' && m.type !== 'reaction' && m.type !== 'system') lastCustomerAt = Math.max(lastCustomerAt, m.ts || 0);
+  const terms = isObj(l.termsAccepted) && (!l.bookingId || !l.termsAccepted.bookingId || l.termsAccepted.bookingId === l.bookingId) ? l.termsAccepted : null;
+  const extra = {
+    ...(l.bookingId ? { booking_id: String(l.bookingId) } : {}),
+    ...(l.dpPaidAt ? { dp_paid_at: new Date(l.dpPaidAt).toISOString() } : {}),
+    ...(lastCustomerAt ? { last_customer_at: new Date(lastCustomerAt).toISOString() } : {}),
+    ...(terms ? { terms_version: Number(terms.version) || 1, terms_at: new Date(terms.at).toISOString(), terms_text: String(terms.text || '').slice(0, 1000), terms_summary: String(terms.summary || '').slice(0, 500) } : {}),
+  };
   const payload = {
     name: String(l.name).trim(),
     phone: canonPhone(l.phone) || String(l.phone).replace(/\D/g, ''),
     platform: String(l.referensi).trim().slice(0, REFERENSI_MAX), // apa adanya; normalisasi (mis. 'fb') urusan Acesio
     keyword: String(l.keyword || '').slice(0, KEYWORD_MAX),
     note: picked.note,
-    data: picked.data,
+    data: { ...picked.data, ...extra },
     wa_lead_id: l.id,
   };
 
@@ -439,7 +451,7 @@ async function submitToAcesio(cur, ctx, sel = {}) {
     ? { acesioStatus: 'sent', acesioReplayed: l.acesioStatus === 'sent' ? l.acesioReplayed === true : true }
     : { acesioStatus: 'sent', acesioReplayed: false, acesioSentAt: at };
   try {
-    updated = store.update(id, { ...done, acesioLastError: null, acesioLastAttemptAt: at, acesioSentFields: picked.fields, acesioSentNote: !!picked.note, acesioSelection: selection }) || l;
+    updated = store.update(id, { ...done, acesioBookingId: l.bookingId || null, acesioLastError: null, acesioLastAttemptAt: at, acesioSentFields: picked.fields, acesioSentNote: !!picked.note, acesioSelection: selection }) || l;
   } catch (e) {
     // Acesio SUDAH menerima data. Jangan melapor gagal (memicu kirim ulang ganda); beri peringatan.
     warning = 'Data diterima Acesio tetapi status pengiriman gagal disimpan di CRM.';
@@ -482,6 +494,63 @@ export async function autoSubmitLead(id, audit = () => {}) {
   const r = await submitToAcesio(store.all().find((l) => l.id === id) || cur, { audit }, { mode: 'otomatis' });
   if (r.status !== 200) flagLead(cur, `Pengajuan otomatis ke Acesio gagal: ${r.body?.error || 'tidak diketahui'}. Dicoba ulang otomatis; atau ajukan manual.`);
   return r;
+}
+
+/**
+ * "Selesaikan percakapan" oleh admin. outcome:
+ *  - 'paid'      : DP sudah dibayar -> Calon Customer (tahap Won), data booking + S&K diajukan ke Acesio untuk dijadwalkan.
+ *  - 'cancelled' : tidak jadi -> tahap Lost, keterangan admin wajib dan disimpan sebagai catatan lead.
+ * Pada keduanya percakapan kembali ke bot dan formulir booking direset (S&K disetujui ulang pada booking berikutnya).
+ */
+export const CANCEL_REASONS = ['Batal booking', 'Tidak membayar DP', 'Hanya bertanya', 'Jadwal tidak cocok', 'Lainnya'];
+export async function finishBooking(phone, b, ctx) {
+  const conv = C.get(String(phone));
+  if (!conv) return { status: 404, body: { error: 'Percakapan tidak ditemukan' } };
+  const lead = store.findByPhone(conv.phone) || (conv.lid && store.findByLid?.(conv.lid));
+  if (!lead) return { status: 409, body: { error: 'Percakapan ini belum menjadi lead. Klik "Jadikan lead" dulu.' } };
+  const who = ctx.user?.name || 'admin';
+  const now = Date.now();
+  const f = conv.form || null;
+  let acesio = null;
+  if (b?.outcome === 'paid') {
+    const bookingId = f?.bookingId || randomUUID();
+    const patch = {
+      status: 'Hot Leads', hotStage: 'Won', hotCandidate: null, statusManual: true, bookingId, dpPaidAt: now,
+      bookingOutcome: { outcome: 'paid', at: now, by: who, bookingId },
+    };
+    if (!lead.wonAt || lead.bookingId !== bookingId) patch.wonAt = now;
+    if (lead.acesioBookingId !== bookingId) Object.assign(patch, { acesioStatus: null, acesioReplayed: false, acesioLastError: null, acesioDecision: null, acesioDecisionAt: null, acesioSchedule: null, acesioAuto: true, acesioAutoTries: 0 });
+    store.update(lead.id, patch);
+    C.addMessage(conv, 'system', `${who} menyelesaikan percakapan: DP sudah dibayar. Customer menjadi Calon Customer dan diajukan ke Acesio untuk dijadwalkan.`);
+  } else if (b?.outcome === 'cancelled') {
+    const reason = String(b.reason ?? '').trim();
+    const note = String(b.note ?? '').trim().slice(0, 1000);
+    if (!CANCEL_REASONS.includes(reason)) return { status: 400, body: { error: 'Pilih alasan tidak jadi' } };
+    if (note.length < 5) return { status: 400, body: { error: 'Tulis keterangan detail (minimal 5 karakter)' } };
+    const notes = Array.isArray(lead.notes) ? lead.notes : [];
+    const entry = { id: randomUUID(), by: who, text: `[Tidak jadi: ${reason}] ${note}`, ts: now };
+    store.update(lead.id, {
+      status: 'Hot Leads', hotStage: 'Lost', statusManual: true,
+      bookingOutcome: { outcome: 'cancelled', at: now, by: who, reason, note, bookingId: f?.bookingId || null },
+      notes: notes.length >= MAX_NOTES ? notes : [...notes, entry],
+    });
+    C.addMessage(conv, 'system', `${who} menyelesaikan percakapan: tidak jadi (${reason}).`);
+  } else return { status: 400, body: { error: "outcome harus 'paid' atau 'cancelled'" } };
+  conv.form = null;
+  conv.mode = 'bot';
+  conv.botStartedAt = now;
+  conv.needsAttention = false; conv.attentionReason = null; conv.attentionAt = null;
+  C.save(conv);
+  ctx.audit?.('conversation.finish', { phone: conv.phone, outcome: b.outcome, ...(b.outcome === 'cancelled' ? { reason: b.reason } : {}) });
+  if (b.outcome === 'paid') {
+    try {
+      const r = await submitToAcesio(store.all().find((l) => l.id === lead.id), { audit: ctx.audit || (() => {}) }, { mode: 'otomatis' });
+      acesio = r.status === 200 ? 'sent' : 'failed';
+      if (r.status !== 200) flagLead(lead, `Pengajuan Calon Customer ke Acesio gagal: ${r.body?.error || 'tidak diketahui'}. Dicoba ulang otomatis; atau ajukan manual di CRM.`);
+    } catch { acesio = 'failed'; }
+    setImmediate(() => readRevenueLater(lead.id, ctx).catch(() => {})); // AI membaca nominal dari bukti transfer
+  }
+  return { status: 200, body: { ok: true, outcome: b.outcome, acesio } };
 }
 
 /** Ketergantungan untuk acesio-sync (dipasang di server.js). */

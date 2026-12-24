@@ -401,6 +401,23 @@ const phoneSpan = (p) => `<span data-phone="${esc(p)}">${esc(fmtPhone(p))}</span
 const hotCand = (l) => l.hotCandidate && l.status !== 'Hot Leads';
 const pill = (text, cls, title = '') => `<span ${title ? `title="${esc(title)}"` : ''} class="inline-block px-2 py-0.5 rounded-full text-[11px] font-medium ${cls}">${esc(text)}</span>`;
 
+// Calon Customer = sudah bayar DP (diselesaikan admin), menunggu terapis + waktu dari Acesio.
+const candidate = (l) => l.hotStage === 'Won' && l.bookingOutcome?.outcome === 'paid';
+function bookingBlock(l) {
+  const t = l.termsAccepted;
+  const o = l.bookingOutcome;
+  if (!t && !o) return '';
+  const rows = [];
+  if (t) {
+    rows.push(`<div><b>S&amp;K disetujui</b> ${esc(fmtDT(t.at))} · versi ${esc(t.version)} · lewat ${esc(t.via === 'tombol' ? 'tombol' : 'balasan teks')}</div>`);
+    if (t.summary) rows.push(`<div class="text-xs text-gray-600 whitespace-pre-wrap">${esc(t.summary)}</div>`);
+    rows.push(`<details class="text-xs"><summary class="cursor-pointer text-gray-600">Teks S&amp;K yang disetujui</summary><div class="whitespace-pre-wrap mt-1 bg-gray-50 rounded p-2">${esc(t.text)}</div></details>`);
+  } else rows.push('<div class="text-gray-600">S&amp;K belum disetujui untuk booking ini.</div>');
+  if (o?.outcome === 'paid') rows.push(`<div><b>Sudah bayar DP</b> · diselesaikan ${esc(o.by || '')} ${esc(fmtDT(o.at))}${l.acesioDecision === 'accepted' && l.acesioSchedule ? ` · dijadwalkan ${esc(l.acesioSchedule.day)} ${esc(l.acesioSchedule.start_time)}` : ' · menunggu jadwal dari Acesio'}</div>`);
+  else if (o?.outcome === 'cancelled') rows.push(`<div class="text-red-800"><b>Tidak jadi</b> (${esc(o.reason || '')}) · ${esc(o.by || '')} ${esc(fmtDT(o.at))}<div class="text-xs whitespace-pre-wrap">${esc(o.note || '')}</div></div>`);
+  return `<fieldset class="border border-gray-200 rounded-lg p-3 space-y-1 text-sm"><legend class="font-medium text-gray-700 text-sm mb-1 px-1">Booking &amp; S&amp;K</legend>${rows.join('')}</fieldset>`;
+}
+
 const rupiah = (n) => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
 function revenueBlock(l) {
   if (l.hotStage !== 'Won' && !l.revenue) return '';
@@ -422,6 +439,8 @@ function nameCell(l) {
     l.assignee && pill('PJ: ' + l.assignee, 'bg-sky-100 text-sky-800', 'Penanggung jawab lead ini'),
     l.complaint?.category && pill('Keluhan: ' + l.complaint.category, 'bg-violet-100 text-violet-800', [l.complaint.story, l.complaint.duration && 'Lama: ' + l.complaint.duration].filter(Boolean).join(' | ')),
     l.complaintEmergency && pill('Tanda bahaya', 'bg-red-600 text-white', l.complaintEmergency.reason),
+    l.termsAccepted && l.hotStage !== 'Won' && l.hotStage !== 'Lost' && pill('S&K disetujui', 'bg-emerald-100 text-emerald-800', 'Menunggu DP: ' + fmtDT(l.termsAccepted.at)),
+    candidate(l) && pill(l.acesioDecision === 'accepted' ? 'Sudah dijadwalkan' : 'Calon Customer', l.acesioDecision === 'accepted' ? 'bg-emerald-600 text-white' : 'bg-teal-100 text-teal-800', l.acesioDecision === 'accepted' ? 'Jadwal terapi sudah dibuat di Acesio' : 'Sudah bayar DP, menunggu jadwal terapi dari Acesio'),
     !l.phone && pill('Nomor belum terbaca', 'bg-gray-200 text-gray-700', 'Lead hanya punya LID/BSUID: nomor WhatsApp belum diketahui'),
   ].filter(Boolean).join(' ');
   return `<div class="font-medium text-gray-900">${esc(l.name || 'Tanpa nama')}</div><div class="text-xs text-gray-500">${l.phone ? phoneSpan(l.phone) : esc(l.lid ? 'LID ' + l.lid : '-')}</div>
@@ -713,6 +732,7 @@ async function openEdit(id, trigger) {
       ${field('Cerita keluhan', `<textarea name="c_story" maxlength="300" rows="2" class="${INP}">${esc(l.complaint?.story || '')}</textarea>`)}
       ${field('Sudah berapa lama', `<input name="c_duration" maxlength="60" class="${INP}" value="${esc(l.complaint?.duration || '')}">`)}
     </fieldset>
+    ${bookingBlock(l)}
     ${revenueBlock(l)}
     <fieldset class="border border-gray-200 rounded-lg p-3 space-y-2"><legend class="${h3} px-1">Follow-up</legend>
       <div class="flex gap-2"><input type="date" id="fu-date" class="${INP}" aria-label="Tanggal follow-up" value="${esc(l.followUpDate || '')}">${act('fu-clear', 'Kosongkan')}</div>

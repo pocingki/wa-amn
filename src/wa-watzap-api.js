@@ -180,6 +180,22 @@ export function createWatzapApi({
       const json = await call('/waba_send_message', { phone_no: needPhone(to), message: needText(text, 'Isi pesan'), apps_source: '' });
       return { messageId: findMessageId(json) };
     },
+    /**
+     * Pesan bertombol balasan (hanya dalam jendela 24 jam). buttons: [{ id, title }] 1-3, judul maks 20 byte.
+     * Bentuk permintaan mengikuti SDK resmi @watzapid/sdk 0.2.0 (sendButtons -> POST /interactive_messages, action send_buttons).
+     */
+    async sendButtons(to, body, buttons, footer = '') {
+      const list = Array.isArray(buttons) ? buttons : [];
+      if (list.length < 1 || list.length > 3) throw new WatzapError('validation', { message: 'Tombol harus 1-3.' });
+      for (const b of list) {
+        if (!b?.id || !b?.title || Buffer.byteLength(String(b.title), 'utf8') > 20) throw new WatzapError('validation', { message: 'Judul tombol wajib dan maksimal 20 byte.' });
+      }
+      const json = await call('/interactive_messages', {
+        action: 'send_buttons', phone_no: needPhone(to), body: needText(body, 'Isi pesan'),
+        buttons: list.map((b) => ({ id: String(b.id), title: String(b.title) })), ...(footer ? { footer: String(footer) } : {}),
+      });
+      return { messageId: findMessageId(json) };
+    },
     /** Kirim gambar dari URL https publik. -> { messageId|null } */
     async sendImageUrl(to, url, caption = '') {
       const json = await call('/waba_send_image_url', { phone_no: needPhone(to), url: needUrl(url), caption: String(caption || ''), apps_source: '' });

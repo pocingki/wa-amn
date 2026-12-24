@@ -179,26 +179,27 @@ test('pesan: dry-run tercatat di percakapan, idempotensi tidak menggandakan, dan
   assert.equal((await v1(token, 'POST', '/api/v1/messages', { phone, text: 'x' }, { 'idempotency-key': 'pendek' })).status, 400);
 });
 
-test('pesan dengan template (link form Acesio): di luar 24 jam wajib template; setelah diatur dikirim sebagai template', async () => {
+test('konfirmasi jadwal (kind scheduleConfirm): teks dari Pengaturan; di luar 24 jam ditolak WINDOW_CLOSED tanpa template', async () => {
   const { token } = await newKey(['messages:send']);
   const phone = '6281200000040';
-  const body = { phone, name: 'Sinta', text: 'Halo Sinta, isi form: https://acesio.contoh.id/f/abc', template: 'consentForm', vars: { nama: 'Sinta', link: 'https://acesio.contoh.id/f/abc' } };
-  const none = await v1(token, 'POST', '/api/v1/messages', body);
-  assert.equal(none.status, 409, JSON.stringify(none.json));
-  assert.equal(none.json.code, 'TEMPLATE_REQUIRED');
-  assert.equal((await v1(token, 'POST', '/api/v1/messages', { ...body, template: 'lain' })).status, 400);
+  const body = { phone, name: 'Sinta', kind: 'scheduleConfirm', vars: { nama: 'Sinta', tanggal: '2026-12-24', jam: '10:00', link: 'https://acesio.contoh.id/f/abc' } };
+  const closed = await v1(token, 'POST', '/api/v1/messages', body);
+  assert.equal(closed.status, 409, JSON.stringify(closed.json));
+  assert.equal(closed.json.code, 'WINDOW_CLOSED');
+  assert.equal(closed.json.last_customer_at, null);
+  assert.equal((await v1(token, 'POST', '/api/v1/messages', { ...body, kind: 'lain' })).status, 400);
+  const plain = await v1(token, 'POST', '/api/v1/messages', { phone: '6281200000041', text: 'tanpa kind' });
+  assert.equal(plain.json.via, 'text', 'tanpa kind tetap pesan biasa');
+});
 
-  const s = await admin.put('/api/settings', { waTemplates: { consentForm: { name: 'form_pernyataan', language: 'id', params: { nama: '{nama}', link: '{link}' } } } });
-  assert.equal(s.status, 200, s.text);
-  const ok = await v1(token, 'POST', '/api/v1/messages', body);
-  assert.equal(ok.status, 200, JSON.stringify(ok.json));
-  assert.equal(ok.json.via, 'template');
-  const basic = new Client(srv.base, { mode: 'basic' });
-  const conv = (await basic.get(`/api/conversations/${phone}`)).json;
-  const bot = conv.messages.filter((m) => m.by === 'bot').pop();
-  assert.match(bot.text, /\[Template form_pernyataan\].*link: https:\/\/acesio\.contoh\.id\/f\/abc/);
-  const plain = await v1(token, 'POST', '/api/v1/messages', { phone: '6281200000041', text: 'tanpa template' });
-  assert.equal(plain.json.via, 'text', 'tanpa template tetap pesan biasa');
+test('konfirmasi jadwal: isi pesan diisi dari vars; tanggal ditulis lengkap; link ditambahkan bila tidak ada di teks', async () => {
+  const { kindText } = await import('../src/api/v1.js');
+  const S = { brandName: 'Acesio', crmAgent: { scheduleMessage: 'Halo Kak {nama}, jadwal {tanggal} pukul {jam} di {klinik}. Kritik: {link}' } };
+  assert.equal(kindText('scheduleConfirm', { nama: 'Sinta', tanggal: '2026-12-24', jam: '10:00', link: 'https://a.id/f/x' }, S),
+    'Halo Kak Sinta, jadwal Kamis, 24 Desember 2026 pukul 10:00 di Acesio. Kritik: https://a.id/f/x');
+  const t = kindText('scheduleConfirm', { nama: 'Sinta', tanggal: '2026-12-24', jam: '10:00', link: 'https://a.id/f/x' }, { crmAgent: { scheduleMessage: 'Jadwal {tanggal}' } });
+  assert.match(t, /Kritik & saran: https:\/\/a\.id\/f\/x$/);
+  assert.match(kindText('scheduleConfirm', { tanggal: '2026-12-24', jam: '10:00', link: 'x' }, {}), /^Halo Kak, jadwal terapi/, 'tanpa nama: tidak ada spasi ganda');
 });
 
 test('pesan: kontak diblokir ditolak dan batas harian per kunci ditegakkan', async () => {

@@ -24,6 +24,8 @@ const RANGES = [
 const NOTIFY_RANGE = ['attentionMinutes', 'Menit sebelum pengingat perlu perhatian', 0, 1440];
 
 /** Validasi + susun patch dari nilai form (murni, diuji). values: objek nama->string (checkbox: 'on' / tidak ada). */
+const TERMS_MAX = 700; // sama dengan src/crm-agent.js
+
 export function buildSettingsPatch(v, cur = {}) {
   const errors = [], p = {};
   const txt = (k, max) => { p[k] = String(v[k] ?? '').trim().slice(0, max); };
@@ -76,8 +78,9 @@ export function buildSettingsPatch(v, cur = {}) {
   }
   if ('crmAgentForm' in v) { // tab Agen CRM
     const clip = (k, max) => String(v[k] ?? '').trim().slice(0, max);
-    const delay = Number(String(v.crmDelay1 ?? '').trim());
-    if (!Number.isInteger(delay) || delay < 5 || delay > 10080) errors.push({ field: 'crmDelay1', msg: 'Jeda follow up DP harus bilangan bulat 5-10080 menit.' });
+    const terms = String(v.crmTerms ?? '').replace(/\r\n/g, '\n').trim();
+    if (!terms) errors.push({ field: 'crmTerms', msg: 'Teks S&K wajib diisi.' });
+    else if (terms.length > TERMS_MAX) errors.push({ field: 'crmTerms', msg: `Teks S&K maksimal ${TERMS_MAX} karakter (sekarang ${terms.length}).` });
     const hhmm = (k, label) => {
       const t = String(v[k] ?? '').trim();
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) { errors.push({ field: k, msg: `${label} harus berformat JJ:MM, contoh 09:00.` }); return ''; }
@@ -85,9 +88,8 @@ export function buildSettingsPatch(v, cur = {}) {
     };
     p.crmAgent = {
       enabled: v.crmEnabled === 'on', askBooking: v.crmAskBooking === 'on', autoSubmit: v.crmAutoSubmit === 'on', remindersEnabled: v.crmReminders === 'on',
-      formIntro: clip('crmFormIntro', 1000), dpMessage: clip('crmDpMessage', 1000), proofMessage: clip('crmProofMessage', 1000), dpNotReceivedMessage: clip('crmDpNotReceived', 1000),
+      formIntro: clip('crmFormIntro', 1000), termsText: terms, dpMessage: clip('crmDpMessage', 1000), scheduleMessage: clip('crmSchedule', 1000),
       dpAmount: clip('crmDpAmount', 60), bankAccounts: clip('crmBank', 600),
-      followUpDelaysMinutes: [delay], followUpMessages: [clip('crmFollow1', 1000)],
       reminderH1Time: hhmm('crmH1Time', 'Jam pengingat H-1'), reminderH0Time: hhmm('crmH0Time', 'Jam pengingat hari H'),
       reminderH1Message: clip('crmH1Message', 1000), reminderH0Message: clip('crmH0Message', 1000),
     };
@@ -114,8 +116,6 @@ export function buildSettingsPatch(v, cur = {}) {
     const lang = (k) => String(v[k] ?? '').trim() || 'id';
     p.waTemplates = {
       reminderH1: { name: tname('tplH1Name', 'pengingat H-1'), language: lang('tplH1Lang'), params: params('tplH1Params', 'Variabel template pengingat H-1') },
-      consentForm: { name: tname('tplCfName', 'form pernyataan'), language: lang('tplCfLang'), params: params('tplCfParams', 'Variabel template form pernyataan') },
-      feedbackForm: { name: tname('tplFbName', 'kritik & saran'), language: lang('tplFbLang'), params: params('tplFbParams', 'Variabel template kritik & saran') },
     };
     const kt = {};
     for (const [k, max] of [['chats', 1e6], ['newPatients', 1e6], ['consultations', 1e6], ['bookings', 1e6], ['bookingConversion', 100], ['attended', 1e6], ['repeatRate', 100], ['revenue', 1e12]]) {
@@ -454,6 +454,25 @@ function pickTab(k) {
   if (tab === 'integrasi') booking.mount($('#booking-box')).catch((e) => toast(e.message, true));
 }
 
+// Penghitung karakter + pratinjau pesan S&K (contoh ringkasan booking).
+function bindTerms() {
+  const ta = document.getElementById('crm-terms');
+  const out = document.getElementById('crm-terms-preview');
+  const cnt = document.getElementById('crm-terms-count');
+  if (!ta || !out) return;
+  const draw = () => {
+    const t = ta.value.trim();
+    cnt.textContent = `${ta.value.length}/${TERMS_MAX} karakter`;
+    const msg = ['*Ringkasan booking*\nNama: Rina\nLayanan: Fisioterapi\nTanggal: Kamis, 24 Desember 2026\nJam: 10:00 WIB',
+      `*Syarat & Ketentuan*\n${t || '(teks S&K belum diisi)'}`,
+      'Tekan *Saya Setuju* bila menyetujui S&K di atas (atau balas SETUJU). Tekan *Ubah Data* bila ada data yang salah.'].join('\n\n');
+    out.innerHTML = esc(msg).replace(/\*([^*\n]+)\*/g, '<b>$1</b>')
+      + '<div class="mt-2 grid grid-cols-2 gap-1 text-center text-sky-700 font-medium"><span class="bg-white rounded py-1">Saya Setuju</span><span class="bg-white rounded py-1">Ubah Data</span></div>';
+  };
+  ta.addEventListener('input', draw);
+  draw();
+}
+
 function bindTabs() {
   let want = tab;
   try { want = sessionStorage.getItem(TAB_KEY) || tab; } catch { /* abaikan */ }
@@ -472,9 +491,9 @@ function bindTabs() {
 function render() {
   const S = getSettings(), N = S.notify || {};
   const A = { ...AI_DEFAULTS, ...(S.ai && typeof S.ai === 'object' ? S.ai : {}) };
-  const A_CRM = { enabled: false, askBooking: true, autoSubmit: true, formIntro: '', dpMessage: '', proofMessage: '', dpNotReceivedMessage: '', dpAmount: '', bankAccounts: '', followUpDelaysMinutes: [180], followUpMessages: [''], remindersEnabled: true, reminderH1Time: '09:00', reminderH0Time: '07:00', reminderH1Message: '', reminderH0Message: '', ...(S.crmAgent && typeof S.crmAgent === 'object' ? S.crmAgent : {}) };
+  const A_CRM = { enabled: false, askBooking: true, autoSubmit: true, formIntro: '', dpMessage: '', termsText: '', termsVersion: 0, termsUpdatedAt: 0, scheduleMessage: '', dpAmount: '', bankAccounts: '', remindersEnabled: true, reminderH1Time: '09:00', reminderH0Time: '07:00', reminderH1Message: '', reminderH0Message: '', ...(S.crmAgent && typeof S.crmAgent === 'object' ? S.crmAgent : {}) };
   const dis = canEdit ? '' : 'disabled';
-  const TP = { reminderH1: { name: '', language: 'id', params: {}, ...(S.waTemplates?.reminderH1 || {}) }, consentForm: { name: '', language: 'id', params: {}, ...(S.waTemplates?.consentForm || {}) }, feedbackForm: { name: '', language: 'id', params: {}, ...(S.waTemplates?.feedbackForm || {}) } };
+  const TP = { reminderH1: { name: '', language: 'id', params: {}, ...(S.waTemplates?.reminderH1 || {}) } };
   const KT = S.kpiTargets || {};
   const paramText = (o) => Object.entries(o || {}).map(([k, x]) => `${k}=${x}`).join('\n');
   const phoneFmt = PHONE_FORMATS.includes(S.phoneFormat) ? S.phoneFormat : 'digits';
@@ -555,19 +574,8 @@ function render() {
           ${field('Bahasa', `<input name="tplH1Lang" class="${INP}" value="${esc(TP.reminderH1.language || 'id')}" ${dis}>`)}
           ${field('Variabel', `<textarea name="tplH1Params" rows="3" class="${INP}" placeholder="nama={nama}&#10;tanggal={tanggal}&#10;jam={jam}" ${dis}>${esc(paramText(TP.reminderH1.params))}</textarea>`)}
         </div>
-        <p class="text-xs text-gray-600">Dua template berikut dipakai Acesio untuk mengirim link Form Pernyataan (saat jadwal dibuat) dan Kritik &amp; Saran (setelah terapi). Placeholder tambahan: <code>{link}</code>. Contoh isi template: "Halo {{nama}}, sebelum terapi pada {{tanggal}} pukul {{jam}} mohon isi Form Pernyataan: {{link}}".</p>
-        <div class="grid sm:grid-cols-3 gap-3">
-          ${field('Nama template form pernyataan', `<input name="tplCfName" class="${INP}" value="${esc(TP.consentForm.name || '')}" placeholder="form_pernyataan" ${dis}>`)}
-          ${field('Bahasa', `<input name="tplCfLang" class="${INP}" value="${esc(TP.consentForm.language || 'id')}" ${dis}>`)}
-          ${field('Variabel', `<textarea name="tplCfParams" rows="3" class="${INP}" placeholder="nama={nama}&#10;tanggal={tanggal}&#10;jam={jam}&#10;link={link}" ${dis}>${esc(paramText(TP.consentForm.params))}</textarea>`)}
-        </div>
-        <div class="grid sm:grid-cols-3 gap-3">
-          ${field('Nama template kritik & saran', `<input name="tplFbName" class="${INP}" value="${esc(TP.feedbackForm.name || '')}" placeholder="kritik_saran" ${dis}>`)}
-          ${field('Bahasa', `<input name="tplFbLang" class="${INP}" value="${esc(TP.feedbackForm.language || 'id')}" ${dis}>`)}
-          ${field('Variabel', `<textarea name="tplFbParams" rows="3" class="${INP}" placeholder="nama={nama}&#10;link={link}" ${dis}>${esc(paramText(TP.feedbackForm.params))}</textarea>`)}
-        </div>
         ${canEdit ? `<div class="flex flex-wrap items-end gap-2 bg-gray-50 rounded-lg p-3">
-          <label class="text-sm font-medium">Uji kirim template<select id="tpl-test-kind" class="${INP} mt-1 !w-auto"><option value="reminderH1">Pengingat H-1</option><option value="consentForm">Form pernyataan</option><option value="feedbackForm">Kritik &amp; saran</option></select></label>
+          <label class="text-sm font-medium">Uji kirim template<select id="tpl-test-kind" class="${INP} mt-1 !w-auto"><option value="reminderH1">Pengingat H-1</option></select></label>
           <label class="text-sm font-medium">Ke nomor (62...)<input id="tpl-test-phone" inputmode="numeric" class="${INP} mt-1 !w-48" placeholder="62812xxxxxxx"></label>
           <button type="button" id="tpl-test" class="${BTN_LIGHT}">Kirim uji</button>
           <p class="text-xs text-gray-500 w-full">Simpan pengaturan dulu. Mengirim 1 pesan template sungguhan (berbayar) dengan nilai contoh.</p>
@@ -594,25 +602,27 @@ function render() {
 
     </div>
     <div data-panel="agen" class="card space-y-6" hidden>
-      <div><h2 class="font-bold text-lg text-gray-900">Agen CRM</h2><p class="text-sm text-gray-600">Saat lead sudah Hot, bot tetap memegang percakapan dan meminta customer mengisi formulir data. Setelah lengkap, chat dialihkan ke admin untuk pelunasan DP. Berlaku untuk Watzap dan Convia.</p></div>
+      <div><h2 class="font-bold text-lg text-gray-900">Agen CRM</h2><p class="text-sm text-gray-600">Saat lead sudah Hot, bot meminta customer mengisi formulir data, lalu mengirim ringkasan booking + S&amp;K. Setelah customer setuju, bot mengirim info DP dan chat langsung dialihkan ke admin.</p></div>
       <input type="hidden" name="crmAgentForm" value="1">
       ${chk('crmEnabled', A_CRM.enabled, 'Aktifkan agen CRM', 'Kolom formulir mengikuti data Acesio (Nama, Jenis kelamin, Tanggal lahir, Pekerjaan, Domisili, dan sumber referensi). Customer lama hanya diminta kolom yang masih kosong. No RM dan SOAP tidak pernah ditanyakan.', dis)}
       ${chk('crmAskBooking', A_CRM.askBooking, 'Tanyakan booking di formulir', 'Customer diminta mengisi layanan, tanggal, dan jam. Jam dicek ke jadwal Acesio; yang penuh ditolak dengan usulan jam lain. Admin masih bisa mengoreksi di detail lead.', dis)}
       ${chk('crmAutoSubmit', A_CRM.autoSubmit, 'Ajukan otomatis ke Acesio saat DP lunas', 'Saat admin mengubah tahap lead menjadi Won, data langsung diajukan ke Acesio. Bila gagal, percakapan ditandai perlu perhatian dan dicoba ulang otomatis. Tombol Ajukan manual tetap ada.', dis)}
       ${field('Pengantar formulir', `<textarea name="crmFormIntro" rows="2" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.formIntro)}</textarea>`, 'Teks di atas daftar kolom yang dikirim ke customer')}
-      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Pembayaran DP</legend>
-        <p class="text-xs text-gray-600">Setelah formulir (termasuk booking) lengkap, bot mengirim info DP ini dan tetap memegang chat. Begitu customer mengirim bukti bayar (gambar atau dokumen), chat dialihkan ke admin dan ditandai perlu perhatian. Admin mengecek mutasi rekening lalu menekan "Sudah masuk" (data booking otomatis diajukan ke Acesio) atau "Belum masuk" (customer diberi tahu).</p>
-        ${field('Nominal DP', `<input name="crmDpAmount" class="${INP}" maxlength="60" placeholder="Contoh: Rp 100.000" value="${esc(A_CRM.dpAmount)}" ${dis}>`, 'Kosongkan bila nominal tidak ingin disebut')}
-        ${field('Nomor rekening', `<textarea name="crmBank" rows="3" class="${INP}" maxlength="600" placeholder="BCA 1234567890 a.n. Nama Klinik" ${dis}>${esc(A_CRM.bankAccounts)}</textarea>`, 'Satu rekening per baris')}
-        <div id="q-assets" class="space-y-3">${assetRows(brandInfo, !canEdit, ['qris'])}</div>
-        ${field('Pesan info DP', `<textarea name="crmDpMessage" rows="4" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.dpMessage)}</textarea>`, '{nominal} = nominal DP, {rekening} = daftar rekening, {nama} = nama customer. Gambar QRIS belum bisa dikirim otomatis lewat API resmi; bila diunggah, admin diminta mengirimkannya manual.')}
-        ${field('Pesan bila DP belum masuk', `<textarea name="crmDpNotReceived" rows="2" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.dpNotReceivedMessage)}</textarea>`, 'Dikirim ke customer saat admin menekan "Belum masuk"; bot kembali memegang chat')}
-        ${field('Pesan saat bukti bayar diterima', `<textarea name="crmProofMessage" rows="2" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.proofMessage)}</textarea>`, '{admin} = nama admin')}
+      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Syarat &amp; Ketentuan (wajib)</legend>
+        <p class="text-xs text-gray-600">Setelah formulir lengkap, bot mengirim ringkasan booking + S&amp;K dengan tombol <b>Saya Setuju</b> dan <b>Ubah Data</b>. Customer wajib setuju di setiap booking sebelum menerima info DP. Setiap kali teks diubah, versinya naik; persetujuan lama tetap menyimpan teks yang disetujui saat itu.</p>
+        ${field(`Teks S&amp;K <span class="font-normal text-gray-500">(versi ${esc(A_CRM.termsVersion || 0)}${A_CRM.termsUpdatedAt ? ', diubah ' + esc(new Date(A_CRM.termsUpdatedAt).toLocaleString('id-ID')) : ''})</span>`, `<textarea name="crmTerms" id="crm-terms" rows="6" class="${INP}" maxlength="${TERMS_MAX}" placeholder="1. DP tidak dapat dikembalikan bila batal kurang dari H-1.&#10;2. Keterlambatan lebih dari 15 menit mengurangi durasi terapi." ${dis}>${esc(A_CRM.termsText)}</textarea><div class="text-xs text-gray-500 text-right" id="crm-terms-count" aria-live="polite"></div>`, `Maksimal ${TERMS_MAX} karakter supaya ringkasan, S&amp;K, dan tombol muat dalam satu pesan WhatsApp.`)}
+        <div><div class="text-sm font-medium text-gray-800 mb-1">Pratinjau di WhatsApp</div><div id="crm-terms-preview" class="rounded-lg bg-[#e7ffdb] border border-green-100 p-3 text-sm whitespace-pre-wrap"></div></div>
       </fieldset>
-      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Follow up DP (satu kali)</legend>
-        <p class="text-xs text-gray-600">Dikirim satu kali bila DP belum masuk. Berhenti otomatis bila bukti bayar diterima, tahap Won atau Lost. Di Convia, pesan hanya dikirim dalam 24 jam sejak pesan terakhir customer; di luar itu admin ditandai perlu perhatian.</p>
-        ${field('Berapa menit setelah customer terakhir aktif', `<input name="crmDelay1" type="number" min="5" max="10080" class="${INP}" value="${esc(A_CRM.followUpDelaysMinutes[0])}" ${dis}>`)}
-        ${field('Isi follow up', `<textarea name="crmFollow1" rows="3" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.followUpMessages[0])}</textarea>`, '{nama} = nama customer')}
+      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Pembayaran DP</legend>
+        <p class="text-xs text-gray-600">Dikirim tepat setelah customer menekan <b>Saya Setuju</b>. Chat langsung dialihkan ke admin dan ditandai perlu perhatian. Setelah urusan DP selesai, admin menekan <b>Selesaikan percakapan</b> di halaman Percakapan: <b>Sudah bayar DP</b> (Calon Customer, data dikirim ke Acesio) atau <b>Tidak jadi</b> (dengan keterangan).</p>
+        ${field('Pesan info DP', `<textarea name="crmDpMessage" rows="6" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.dpMessage)}</textarea>`, '{nama} = nama customer. Opsional: {nominal} dan {rekening} diisi dari dua kolom di bawah.')}
+        ${field('Nominal DP (opsional)', `<input name="crmDpAmount" class="${INP}" maxlength="60" placeholder="Contoh: Rp 50.000" value="${esc(A_CRM.dpAmount)}" ${dis}>`, 'Hanya dipakai bila pesan memuat {nominal}')}
+        ${field('Nomor rekening (opsional)', `<textarea name="crmBank" rows="2" class="${INP}" maxlength="600" placeholder="BRI 1234567890 a.n. Nama Klinik" ${dis}>${esc(A_CRM.bankAccounts)}</textarea>`, 'Hanya dipakai bila pesan memuat {rekening}. Satu rekening per baris.')}
+        <div id="q-assets" class="space-y-3">${assetRows(brandInfo, !canEdit, ['qris'])}</div>
+      </fieldset>
+      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Konfirmasi jadwal + Kritik &amp; Saran</legend>
+        <p class="text-xs text-gray-600">Dikirim otomatis saat admin Acesio membuat jadwal untuk Calon Customer. Hanya dikirim dalam 24 jam sejak pesan terakhir customer (gratis, tanpa template). Lewat dari itu tidak dikirim, dan Acesio meminta admin menghubungi customer manual. Nama terapis tidak disebut.</p>
+        ${field('Isi pesan', `<textarea name="crmSchedule" rows="7" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.scheduleMessage)}</textarea>`, '{nama} {tanggal} {jam} {layanan} {klinik}, dan {link} = link form Kritik &amp; Saran (wajib ada; tanpa {link}, link ditambahkan di akhir pesan)')}
       </fieldset>
       <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Pengingat booking (H-1 dan hari H)</legend>
         ${chk('crmReminders', A_CRM.remindersEnabled, 'Kirim pengingat booking', 'Hanya untuk customer yang DP-nya lunas (tahap Won) dan punya data booking. Tanggal dan jam diambil dari data lead, jadi koreksi admin ikut terpakai. Tidak dikirim bila ditolak Acesio.', dis)}
@@ -634,6 +644,7 @@ function render() {
   </div>`;
 
   bindTabs();
+  bindTerms();
   bindBrand();
   bindAi();
   bindAiVision();
