@@ -8,6 +8,13 @@ import * as settingsStore from './settings.js';
 import { classify, markTransactionDone } from './leads.js';
 import { processIncoming, makeRealAi } from './bot-pipeline.js';
 import { setMode, remainingMs, adminReturnMs } from './bot-plan.js';
+import { kindText, deliver } from './api/v1.js';
+import { agentCfg } from './crm-agent.js';
+import { feedbackTexts, startFeedback, RATING_ROWS, RATING_BUTTON } from './feedback-chat.js';
+import * as brandMod from './brand.js';
+
+// Formulir Acesio di tester: nomor uji dianggap customer baru (semua data diri ditanyakan); Acesio tidak dihubungi.
+const NEW_CUSTOMER_FORM = { ok: false, exists: false, values: {}, missing: ['name', 'gender', 'birth_date', 'occupation', 'domicile'] };
 
 const LABEL = {
   image: '[Gambar]', audio: '[Pesan suara]', video: '[Video]', sticker: '[Stiker]',
@@ -58,11 +65,21 @@ export function createTester(over = {}) {
       totalUnread: () => [...store.values()].reduce((n, c) => n + (c.unread || 0), 0),
     };
     t.convs.getOrCreate(phone, 'tester:' + phone, '');
+    const simSend = async () => {
+      if (t.sendFail) throw Object.assign(new Error('Simulasi gagal kirim'), { code: 'SEND_FAILED', retryable: false });
+      return { waId: 'sim' + ++seq };
+    };
     t.deps = {
-      send: async () => {
-        if (t.sendFail) throw Object.assign(new Error('Simulasi gagal kirim'), { code: 'SEND_FAILED', retryable: false });
-        return { waId: 'sim' + ++seq };
-      },
+      send: simSend,
+      // Tombol & daftar pilihan disimulasikan seperti Watzap: pesan tersimpan dengan tombolnya, tampil di gelembung chat.
+      sendButtons: simSend,
+      sendList: simSend,
+      qris: over.qris || (() => !!brandMod.readAsset('qris')),
+      sendQris: simSend,
+      acesioForm: over.acesioForm || (async () => structuredClone(NEW_CUSTOMER_FORM)),
+      // Layanan & slot dibaca (hanya baca) dari Acesio bila terhubung; gagal -> tanpa daftar/tanpa cek slot.
+      acesioServices: over.acesioServices || (async () => (await import('./acesio-booking.js')).fetchServices()),
+      acesioSlots: over.acesioSlots || (async (day) => (await import('./acesio-booking.js')).fetchSlots(day)),
       now: () => tnow(t),
       sleep: () => Promise.resolve(),
       convs: t.convs,
@@ -147,6 +164,22 @@ export function createTester(over = {}) {
       Object.assign(t.lead, markDone(t.lead, tnow(t)));
       return this.testerView(phone);
     },
+    /**
+     * Setara Acesio membuat jadwal untuk Calon Customer: pesan konfirmasi jadwal + daftar "Beri nilai" (1-5),
+     * lewat jalur kirim yang sama dengan /api/v1/messages. Balasan customer berikutnya masuk alur penilaian.
+     */
+    async testerScheduleConfirm(phone, { tanggal, jam = '10:00', layanan = '' } = {}) {
+      const t = T(phone), S = settings.get(), conv = t.convs.get(phone);
+      const day = tanggal || new Date(tnow(t) + 86400000 + 7 * 3600000).toISOString().slice(0, 10);
+      const nama = conv.form?.values?.name || t.lead?.name || '';
+      const text = kindText('scheduleConfirm', { nama, tanggal: day, jam, layanan }, S);
+      const rate = feedbackTexts(agentCfg(S)).ratingQuestion;
+      const r = await deliver({ jid: conv.jid, text, rate, send: t.deps.send, sendList: t.deps.sendList });
+      const m = t.convs.addMessage(conv, 'bot', r.stored, tnow(t));
+      Object.assign(m, { type: 'text', status: 'sent', waId: r.waId, replyKind: 'schedule_confirm', sender: 'app:acesio' }, r.via === 'list' ? { list: RATING_ROWS.map((x) => x.title), listButton: RATING_BUTTON } : {});
+      startFeedback(conv, { ref: 'uji' + seq, bookingId: t.lead?.bookingId, now: tnow(t) });
+      return { message: m, view: this.testerView(phone) };
+    },
     async testerPhoneReply(phone, text) {
       const t = T(phone);
       return run(t, envelope(t, { text, fromMe: true, fromPhone: true }));
@@ -156,3 +189,4 @@ export function createTester(over = {}) {
 
 const def = createTester();
 export const { testerView, testerSend, testerReset, testerMode, testerAdvance, testerPhoneReply, testerTransactionDone } = def;
+export const testerScheduleConfirm = (...a) => def.testerScheduleConfirm(...a);

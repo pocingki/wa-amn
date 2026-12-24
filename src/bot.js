@@ -5,7 +5,7 @@ import { remainingMs } from './bot-plan.js';
 export { fill, remainingMs, adminReturnMs, setMode, decide } from './bot-plan.js';
 export { normPhone } from './bot-validate.js';
 export { handleIncoming, onStatusUpdate, resendMessage } from './bot-pipeline.js';
-export { testerView, testerSend, testerReset, testerMode, testerAdvance, testerPhoneReply, testerTransactionDone } from './bot-tester.js';
+export { testerView, testerSend, testerReset, testerMode, testerAdvance, testerPhoneReply, testerTransactionDone, testerScheduleConfirm } from './bot-tester.js';
 
 /** Tampilan percakapan untuk dashboard: sisa durasi bot + status menunggu balasan. */
 export const view = (conv) => ({

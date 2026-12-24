@@ -42,6 +42,7 @@ export function poll(fn, ms, { immediate = true } = {}) {
    Ikon SVG inline (CSP: tanpa CDN / font ikon)
    ==================================================================== */
 const P = {
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   check2: '<path d="M2 12.5l4.5 4.5L15 8.5"/><path d="M10.5 15.5l1.5 1.5L22 7.5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -494,6 +495,28 @@ export function previewText(last, who = '') {
 }
 
 /** o: {own, label, select, checked, canRetry, statusText} */
+/** Format teks WhatsApp pada teks yang SUDAH di-escape: *tebal*, _miring_, ~coret~, ```monospasi```. */
+export function waFormat(h) {
+  const edge = (c, tag) => new RegExp(`(^|[\\s(>])\\${c}(?=\\S)([^\\n${c}]*?\\S)\\${c}(?=$|[\\s.,!?:;)<])`, 'gm');
+  return String(h)
+    .replace(/```([^`]+?)```/g, '<code>$1</code>')
+    .replace(edge('*'), '$1<strong>$2</strong>')
+    .replace(edge('_'), '$1<em>$2</em>')
+    .replace(edge('~'), '$1<s>$2</s>');
+}
+
+/** Tombol balasan / daftar pilihan di bawah gelembung (seperti pesan interaktif WhatsApp). tap = bisa diklik (Bot Tester). */
+function interactiveHTML(m, tap) {
+  const dis = tap ? '' : ' disabled';
+  const one = (t) => `<button type="button" class="b-btn"${dis} data-reply="${esc(t)}">${esc(t)}</button>`;
+  if (Array.isArray(m.buttons) && m.buttons.length) return `<div class="b-btns">${m.buttons.map(one).join('')}</div>`;
+  if (Array.isArray(m.list) && m.list.length) {
+    return `<details class="b-listbox"${tap ? '' : ' data-ro'}><summary class="b-btn">${icon('list', 'icon-xs')} ${esc(m.listButton || 'Beri nilai')}</summary>
+      <div class="b-list" role="list">${m.list.map((t) => `<button type="button" role="listitem" class="b-row"${dis} data-reply="${esc(t)}"><span>${esc(t)}</span><span class="b-radio" aria-hidden="true"></span></button>`).join('')}</div></details>`;
+  }
+  return '';
+}
+
 export function bubble(m, o = {}) {
   const txt = messageText(m);
   const failed = statusKey(m, o) === 'failed';
@@ -501,7 +524,7 @@ export function bubble(m, o = {}) {
   const who = m.by === 'customer' ? 'pelanggan' : m.by === 'bot' ? 'bot' : 'admin';
   return `<div class="msg-row ${o.own ? 'own' : ''}" data-id="${esc(m.id)}">
     ${o.select ? `<input type="checkbox" class="msg-check" aria-label="Pilih pesan dari ${who} pukul ${fmtTime(m.ts)}" ${o.checked ? 'checked' : ''}>` : ''}
-    <div class="bubble ${o.own ? 'out' : 'in'}${failed ? ' failed' : ''}">${o.label ? `<div class="b-label">${esc(o.label)}</div>` : ''}${mediaHTML(m)}${txt ? `<span class="b-text">${esc(txt)}</span>` : ''}<span class="b-meta">${fmtTime(m.ts)}${statusHTML(m, o)}</span>${canRetry ? `<div class="b-retry-row"><button type="button" class="b-retry" data-a="retry" data-id="${esc(m.id)}">${icon('refresh', 'icon-xs')} Kirim ulang</button></div>` : ''}</div></div>`;
+    <div class="bubble ${o.own ? 'out' : 'in'}${failed ? ' failed' : ''}">${o.label ? `<div class="b-label">${esc(o.label)}</div>` : ''}${mediaHTML(m)}${txt ? `<span class="b-text">${waFormat(esc(txt))}</span>` : ''}<span class="b-meta">${fmtTime(m.ts)}${statusHTML(m, o)}</span>${interactiveHTML(m, !!o.tap)}${canRetry ? `<div class="b-retry-row"><button type="button" class="b-retry" data-a="retry" data-id="${esc(m.id)}">${icon('refresh', 'icon-xs')} Kirim ulang</button></div>` : ''}</div></div>`;
 }
 
 /** opt(m) -> {own, label, select, checked, canRetry}. Pesan by:'system' tampil sebagai chip di tengah. */

@@ -178,11 +178,11 @@ test('Acesio tidak terjangkau: formulir lengkap dipakai (bukan galat)', async ()
 test('Pengaturan: patch Agen CRM valid dan menolak jeda tidak masuk akal', async () => {
   const { buildSettingsPatch } = await import('../public/assets/js/pages/pengaturan.js');
   const base = { brandName: 'A', botName: 'B', adminName: 'C', retentionDays: '0', botDurationMinutes: '0', adminAutoReturnMinutes: '0', staleMinutes: '10', fallbackCooldownMinutes: '30', sendRateLimitPerMinute: '20', attentionMinutes: '30' };
-  const ok = buildSettingsPatch({ ...base, crmAgentForm: '1', crmEnabled: 'on', crmAskBooking: '', crmAutoSubmit: '', crmReminders: 'on', crmFormIntro: 'Isi ya', crmTerms: '1. DP hangus bila batal', crmDpMessage: 'Bayar {nominal}', crmSchedule: 'Jadwal {tanggal} {link}', crmDpAmount: 'Rp 100.000', crmBank: 'BCA 1', crmH1Time: '09:00', crmH0Time: '07:30', crmH1Message: 'h1', crmH0Message: 'h0' }, {});
+  const ok = buildSettingsPatch({ ...base, crmAgentForm: '1', crmEnabled: 'on', crmAskBooking: '', crmAutoSubmit: '', crmReminders: 'on', crmFormIntro: 'Isi ya', crmTerms: '1. DP hangus bila batal', crmDpMessage: 'Bayar {nominal}', crmSchedule: 'Jadwal {tanggal}', crmRateQ: 'Nilai?', crmRateC: 'Kritik?', crmRateT: 'Makasih', crmDpAmount: 'Rp 100.000', crmBank: 'BCA 1', crmH1Time: '09:00', crmH0Time: '07:30', crmH1Message: 'h1', crmH0Message: 'h0' }, {});
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(ok.patch.crmAgent, {
-    enabled: true, askBooking: false, autoSubmit: false, remindersEnabled: true, formIntro: 'Isi ya', termsText: '1. DP hangus bila batal', dpMessage: 'Bayar {nominal}', scheduleMessage: 'Jadwal {tanggal} {link}',
-    dpAmount: 'Rp 100.000', bankAccounts: 'BCA 1',
+    enabled: true, askBooking: false, autoSubmit: false, remindersEnabled: true, formIntro: 'Isi ya', termsText: '1. DP hangus bila batal', dpMessage: 'Bayar {nominal}', scheduleMessage: 'Jadwal {tanggal}',
+    ratingQuestion: 'Nilai?', commentQuestion: 'Kritik?', thanksMessage: 'Makasih', dpAmount: 'Rp 100.000', bankAccounts: 'BCA 1',
     reminderH1Time: '09:00', reminderH0Time: '07:30', reminderH1Message: 'h1', reminderH0Message: 'h0',
   });
   const bad = buildSettingsPatch({ ...base, crmAgentForm: '1', crmTerms: '', crmH1Time: '9', crmH0Time: '07:00' }, {});

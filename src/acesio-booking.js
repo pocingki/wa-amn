@@ -78,3 +78,24 @@ export async function fetchVisitHistory(phone, opts = {}) {
   }
   return { found: true, visits, lastVisitAt: last || null };
 }
+
+/**
+ * Kirim penilaian lewat chat ke Acesio (menu Kritik & Saran). -> { ok } | { ok:false, permanent, error }.
+ * permanent = ditolak Acesio (4xx selain 408/429): tidak dicoba ulang. Tidak melempar galat.
+ */
+export async function postFeedback(body, { fetchImpl = globalThis.fetch, timeoutMs = 8000 } = {}) {
+  const { url, key } = getLink();
+  if (!key) return { ok: false, permanent: false, error: 'Acesio belum dikonfigurasi' };
+  try {
+    const r = await fetchImpl(`${url}/api/bot/feedback`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (r.ok) return { ok: true };
+    const j = await r.json().catch(() => ({}));
+    const permanent = r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429;
+    return { ok: false, permanent, error: `HTTP ${r.status}${j.error ? `: ${String(j.error).slice(0, 200)}` : ''}` };
+  } catch (e) {
+    return { ok: false, permanent: false, error: String(e?.name || 'galat') };
+  }
+}

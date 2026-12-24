@@ -20,7 +20,7 @@ Titik status di kanan atas menunjukkan sambungan WhatsApp: hijau = tersambung; a
 3. **Membalas customer:** buka Percakapan Masuk, pilih chat. Bila bot sedang menangani dan Anda ingin membalas sendiri, klik **Take over admin**. Setelah selesai, klik **Kembalikan ke bot**.
    - WhatsApp resmi hanya mengizinkan pesan bebas dalam **24 jam** sejak pesan terakhir customer. Lewat dari itu, tunggu customer menulis lagi.
 4. **Booking lewat bot:** customer mengisi form data diri → bot mengirim **ringkasan booking + S&K** dengan tombol **Saya Setuju** / **Ubah Data** (atau customer membalas SETUJU) → bot mengirim info DP dan percakapan langsung dialihkan ke admin. Cek bukti transfer, lalu klik **Selesaikan percakapan** di Percakapan Masuk:
-   - **Sudah bayar DP** → lead menjadi **Calon Customer** (Won). Data diri, booking, S&K, dan waktu DP dikirim ke Acesio; admin Acesio memilih terapis dan jam. Saat jadwal dibuat, customer otomatis menerima konfirmasi jadwal + link Kritik & Saran (gratis bila masih dalam 24 jam; lewat dari itu Acesio meminta staf menghubungi manual).
+   - **Sudah bayar DP** → lead menjadi **Calon Customer** (Won). Data diri, booking, S&K, dan waktu DP dikirim ke Acesio; admin Acesio memilih terapis dan jam. Saat jadwal dibuat, customer otomatis menerima konfirmasi jadwal dan diminta memberi nilai lewat chat (gratis bila masih dalam 24 jam; lewat dari itu Acesio meminta staf menghubungi manual).
    - **Tidak jadi** → pilih alasan dan wajib isi catatan detail. Lead menjadi Lost dan catatannya tersimpan.
    - Setelah itu percakapan kembali ke bot. Tidak ada balasan otomatis "bukti diterima" maupun pengingat DP otomatis.
 5. **Sore:** pastikan tidak ada lead "Perlu dibalas" yang tertinggal; isi tanggal dan catatan follow-up untuk besok.
@@ -63,7 +63,10 @@ Titik status di kanan atas menunjukkan sambungan WhatsApp: hijau = tersambung; a
 Diatur di **Pengaturan → Agen CRM**:
 - **Syarat & Ketentuan (wajib)**: teks pendek (maks 700 karakter), tampil di bawah ringkasan booking. Tidak bisa dimatikan dan tidak bisa dikosongkan setelah diisi. Setiap perubahan menjadi versi baru; versi dan teks yang disetujui tersimpan di lead per booking. Bila belum diisi, bot langsung mengalihkan booking ke admin.
 - **Pembayaran DP**: pesan setelah customer setuju S&K (nominal, rekening, QRIS).
-- **Konfirmasi jadwal + Kritik & Saran**: pesan yang dikirim Acesio saat jadwal dibuat. Placeholder: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}` `{link}`. Bila `{link}` tidak ditulis, link Kritik & Saran ditambahkan di akhir. Jangan sebut nama terapis.
+- **Konfirmasi jadwal + penilaian lewat chat**: pesan yang dikirim Acesio saat jadwal dibuat. Placeholder: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}`. Jangan sebut nama terapis.
+  - Di bawahnya ditambahkan **pertanyaan nilai** dengan tombol daftar **Beri nilai**: customer tinggal menekan 1 sampai 5 (atau mengetik angkanya). Lalu bot menanyakan **kritik & saran** (boleh dibalas LEWATI) dan menutup dengan **ucapan terima kasih**. Ketiga teks itu bisa diubah.
+  - Hasilnya dikirim ke menu **Kritik & Saran** di Acesio (dicoba ulang otomatis bila Acesio sedang mati). Nilai rendah tidak dialihkan ke admin.
+  - Penilaian berlaku 24 jam. Bila customer malah bertanya hal lain, penilaian ditutup dan bot menjawab seperti biasa. Bila admin sedang menangani chat, nilai dicatat tanpa pertanyaan lanjutan.
 
 Tombol S&K memakai pesan interaktif Watzap (gratis dalam 24 jam). Bila gagal terkirim, bot mengirim teks biasa dan customer cukup membalas SETUJU.
 
@@ -81,7 +84,7 @@ WhatsApp resmi hanya mengizinkan pesan bebas dalam 24 jam sejak pesan terakhir c
    Nilai yang tersedia: `{nama}` `{tanggal}` `{jam}` `{layanan}` `{klinik}` `{admin}`.
 3. Simpan, lalu pakai **Kirim uji** ke nomor Anda sendiri (mengirim 1 pesan template sungguhan, berbayar).
 
-Survei kepuasan lama dan Form Pernyataan (tanda tangan) sudah dihapus. Kepuasan customer dikumpulkan lewat **Kritik & Saran** di Acesio (kepuasan keseluruhan dan pelayanan admin saat booking), yang linknya ikut di pesan konfirmasi jadwal.
+Survei kepuasan lama dan Form Pernyataan (tanda tangan) sudah dihapus. Kepuasan customer dikumpulkan lewat penilaian di chat (satu nilai 1–5 untuk pelayanan admin saat booking, plus kritik & saran), yang ikut di pesan konfirmasi jadwal. Tidak ada link form lagi.
 
 ## 3e. Pendapatan lewat WhatsApp & KPI
 

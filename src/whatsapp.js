@@ -74,6 +74,7 @@ function misconfiguredFacade(mode, message, now) {
     sendText: async () => { throw notConfigured(); },
     sendTemplate: async () => { throw notConfigured(); },
     sendButtons: async () => { throw notConfigured(); },
+    sendList: async () => { throw notConfigured(); },
     getAdapter: () => null,
     handleWebhook: async () => ({ status: 503, body: { error: 'Provider WhatsApp belum dikonfigurasi' } }), // pengirim boleh mencoba ulang
     provider: null,
@@ -124,6 +125,13 @@ export function createWhatsAppFacade({ env = process.env, getSettings, factories
       }
       return provider.sendButtons(jid, text, buttons);
     },
+    sendList: (jid, text, buttonText, rows, opts) => {
+      if (typeof provider.sendList !== 'function') {
+        const e = new Error(`Pesan daftar belum didukung pada koneksi ${label}.`); e.code = 'NOT_SUPPORTED'; e.retryable = false;
+        return Promise.reject(e);
+      }
+      return provider.sendList(jid, text, buttonText, rows, opts);
+    },
     getAdapter: () => provider.getAdapter(),
     handleWebhook: (...a) => provider.handleWebhook(...a),
     provider,
@@ -149,7 +157,7 @@ if (active.mode === 'convia' && conviaConfigFromEnv().ok) {
 }
 
 const inst = createWhatsAppFacade({ factories, loadErrors });
-export const { wa, start, stop, logout, sendText, sendTemplate, sendButtons, getAdapter, handleWebhook, provider, mode } = inst;
+export const { wa, start, stop, logout, sendText, sendTemplate, sendButtons, sendList, getAdapter, handleWebhook, provider, mode } = inst;
 
 /** Kirim gambar (QRIS): belum didukung pada API resmi (butuh URL publik). Pipeline meminta admin mengirim manual. */
 export const sendImage = () => {

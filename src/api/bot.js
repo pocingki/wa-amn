@@ -6,7 +6,7 @@ import { emit } from '../events.js';
 
 const CONV = /^\/api\/conversations\/(\d+)(?:\/(read|mode|send|delete-messages|resend|attention\/clear|finish))?$/;
 const METHODS = { '': ['GET', 'DELETE'], read: ['POST'], mode: ['POST'], send: ['POST'], 'delete-messages': ['POST'], resend: ['POST'], 'attention/clear': ['POST'], finish: ['POST'] };
-const TESTER_ACTS = ['send', 'phone-reply', 'reset', 'mode', 'advance', 'transaction-done'];
+const TESTER_ACTS = ['send', 'phone-reply', 'reset', 'mode', 'advance', 'transaction-done', 'schedule-confirm'];
 const KINDS = ['text', 'image', 'audio', 'video', 'sticker', 'document', 'location', 'contact'];
 const BAD_PHONE = 'Nomor uji tidak valid (8-15 digit)';
 
@@ -136,6 +136,11 @@ export async function handle(req, res, url, ctx) {
       } catch (e) {
         return e.code === 'NO_OPEN' ? fail(400, e.message) : fail(500, 'Terjadi kesalahan pada server');
       }
+    }
+    if (act === 'schedule-confirm') {
+      const tanggal = /^\d{4}-\d{2}-\d{2}$/.test(b.tanggal || '') ? b.tanggal : undefined;
+      const jam = /^\d{2}:\d{2}$/.test(b.jam || '') ? b.jam : undefined;
+      return ok(await bot.testerScheduleConfirm(phone, { tanggal, jam }));
     }
     if (act === 'advance') {
       const h = Number(b.hours);

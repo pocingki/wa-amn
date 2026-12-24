@@ -173,6 +173,21 @@ i.fa-solid, i.fa-regular, i.fa-brands { display: none; } /* sisa ikon Font Aweso
 .bubble.out { background: var(--out); border-top-right-radius: 0; }
 .bubble.failed { outline: 1.5px solid #b91c1c; }
 .b-text { white-space: pre-wrap; word-break: break-word; }
+.b-text code { font-family: ui-monospace, monospace; font-size: 13px; }
+/* Pesan interaktif WhatsApp: tombol balasan & daftar pilihan */
+.b-btns { clear: both; display: flex; flex-direction: column; gap: 1px; margin: 6px -8px -4px -9px; border-top: 1px solid rgba(11,20,26,.08); }
+.b-btn { font: inherit; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 8px 6px; background: transparent; border: 0; color: #027eb5; font-size: 14px; font-weight: 500; cursor: pointer; list-style: none; }
+.b-btns .b-btn + .b-btn { border-top: 1px solid rgba(11,20,26,.08); }
+.b-btn::-webkit-details-marker { display: none; }
+.b-btn:disabled, [data-ro] > .b-btn { cursor: default; }
+.b-btn:not(:disabled):hover, .b-listbox:not([data-ro]) > .b-btn:hover { background: rgba(2,126,181,.06); }
+.b-btn:focus-visible, .b-row:focus-visible { outline: 2px solid #027eb5; outline-offset: -2px; }
+.b-listbox { clear: both; margin: 6px -8px -4px -9px; border-top: 1px solid rgba(11,20,26,.08); }
+.b-list { border-top: 1px solid rgba(11,20,26,.08); padding: 2px 0; }
+.b-row { font: inherit; display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; padding: 9px 12px; background: transparent; border: 0; font-size: 14px; color: #111b21; cursor: pointer; }
+.b-row:disabled { cursor: default; }
+.b-row:not(:disabled):hover { background: rgba(11,20,26,.05); }
+.b-radio { flex: none; width: 16px; height: 16px; border: 2px solid #8696a0; border-radius: 50%; }
 .b-meta { float: right; margin: 6px 0 -2px 10px; font-size: 11px; color: #3b4a54; display: inline-flex; align-items: center; gap: 4px; }
 .b-status { display: inline-flex; align-items: center; gap: 3px; }
 .b-st-text { font-weight: 600; }

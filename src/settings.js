@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { load, save } from './jsonfile.js';
 import { hasAiKey, hasVisionKey } from './ai-secret.js';
-import { AGENT_DEFAULTS, TERMS_MAX } from './crm-agent.js';
+import { AGENT_DEFAULTS, TERMS_MAX, OLD_SCHEDULE_DEFAULT } from './crm-agent.js';
 import { TEMPLATE_DEFAULTS, sanitizeTemplates } from './wa-templates.js';
 import { KPI_TARGET_DEFAULTS, sanitizeKpiTargets } from './kpi.js';
 import { normalizeHex, checkBase } from '../public/assets/js/brand-color.js';
@@ -306,11 +306,13 @@ function cleanAgent(p, base, load = false) {
   for (const k of ['askBooking', 'autoSubmit']) if (k in x) o[k] = !!x[k];
   if ('remindersEnabled' in x) o.remindersEnabled = !!x.remindersEnabled;
   for (const k of ['formIntro', 'dpMessage', 'scheduleMessage', 'reminderH1Message', 'reminderH0Message']) if (k in x) o[k] = str(x[k], 1000) || AGENT_DEFAULTS[k];
+  for (const k of ['ratingQuestion', 'commentQuestion', 'thanksMessage']) if (k in x) o[k] = str(x[k], 500) || AGENT_DEFAULTS[k];
   if (load) {
     o.termsText = str(x.termsText, TERMS_MAX);
     o.termsVersion = clampInt(x.termsVersion, 0, 1e6, 0);
     o.termsUpdatedAt = Number(x.termsUpdatedAt) || 0;
     if (o.dpMessage === OLD_DP_DEFAULT) o.dpMessage = AGENT_DEFAULTS.dpMessage; // pesan DP bawaan lama -> bawaan baru
+    if (o.scheduleMessage === OLD_SCHEDULE_DEFAULT) o.scheduleMessage = AGENT_DEFAULTS.scheduleMessage; // tanpa link lagi
   } else if ('termsText' in x) {
     // S&K wajib: tidak boleh dikosongkan. Teks berubah -> versi naik (persetujuan lama tetap menyimpan teks versinya).
     const t = String(x.termsText ?? '').replace(/\r\n/g, '\n').trim();

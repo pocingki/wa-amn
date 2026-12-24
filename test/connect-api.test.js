@@ -192,14 +192,34 @@ test('konfirmasi jadwal (kind scheduleConfirm): teks dari Pengaturan; di luar 24
   assert.equal(plain.json.via, 'text', 'tanpa kind tetap pesan biasa');
 });
 
-test('konfirmasi jadwal: isi pesan diisi dari vars; tanggal ditulis lengkap; link ditambahkan bila tidak ada di teks', async () => {
+test('konfirmasi jadwal: isi pesan diisi dari vars; tanggal ditulis lengkap; baris {link} lama dibuang', async () => {
   const { kindText } = await import('../src/api/v1.js');
-  const S = { brandName: 'Acesio', crmAgent: { scheduleMessage: 'Halo Kak {nama}, jadwal {tanggal} pukul {jam} di {klinik}. Kritik: {link}' } };
+  const S = { brandName: 'Acesio', crmAgent: { scheduleMessage: 'Halo Kak {nama}, jadwal {tanggal} pukul {jam} di {klinik}.\nKritik: {link}' } };
   assert.equal(kindText('scheduleConfirm', { nama: 'Sinta', tanggal: '2026-12-24', jam: '10:00', link: 'https://a.id/f/x' }, S),
-    'Halo Kak Sinta, jadwal Kamis, 24 Desember 2026 pukul 10:00 di Acesio. Kritik: https://a.id/f/x');
-  const t = kindText('scheduleConfirm', { nama: 'Sinta', tanggal: '2026-12-24', jam: '10:00', link: 'https://a.id/f/x' }, { crmAgent: { scheduleMessage: 'Jadwal {tanggal}' } });
-  assert.match(t, /Kritik & saran: https:\/\/a\.id\/f\/x$/);
-  assert.match(kindText('scheduleConfirm', { tanggal: '2026-12-24', jam: '10:00', link: 'x' }, {}), /^Halo Kak, jadwal terapi/, 'tanpa nama: tidak ada spasi ganda');
+    'Halo Kak Sinta, jadwal Kamis, 24 Desember 2026 pukul 10:00 di Acesio.');
+  assert.match(kindText('scheduleConfirm', { tanggal: '2026-12-24', jam: '10:00' }, {}), /^Halo Kak, jadwal terapi/, 'tanpa nama: tidak ada spasi ganda');
+  assert.doesNotMatch(kindText('scheduleConfirm', { nama: 'A', tanggal: '2026-12-24', jam: '10:00' }, {}), /kritik|link/i);
+});
+
+test('konfirmasi jadwal + nilai: satu pesan daftar "Beri nilai" 1-5; daftar gagal -> teks "balas angka"; pesan panjang dipisah', async () => {
+  const { deliver } = await import('../src/api/v1.js');
+  const log = [];
+  const send = async (j, t) => (log.push(['text', t]), { waId: 't' + log.length });
+  const sendList = async (j, body, btn, rows) => (log.push(['list', body, btn, rows.map((r) => r.title)]), { waId: 'l' + log.length });
+  let r = await deliver({ jid: 'x', text: 'Jadwal dibuat.', rate: 'Beri nilai ya.', send, sendList });
+  assert.equal(r.via, 'list');
+  assert.deepEqual(log[0], ['list', 'Jadwal dibuat.\n\nBeri nilai ya.', 'Beri nilai', ['5 - Sangat puas', '4 - Puas', '3 - Cukup', '2 - Kurang puas', '1 - Sangat tidak puas']]);
+  log.length = 0;
+  r = await deliver({ jid: 'x', text: 'Jadwal dibuat.', rate: 'Beri nilai ya.', send, sendList: async () => { throw new Error('tidak didukung'); } });
+  assert.equal(r.via, 'text');
+  assert.match(log[0][1], /Balas angka \*1\* sampai \*5\*/);
+  log.length = 0;
+  r = await deliver({ jid: 'x', text: 'x'.repeat(1100), rate: 'Beri nilai ya.', send, sendList });
+  assert.deepEqual(log.map((x) => x[0]), ['text', 'list']);
+  assert.equal(r.waId, 't1');
+  log.length = 0;
+  r = await deliver({ jid: 'x', text: 'Biasa', send, sendList });
+  assert.deepEqual(log.map((x) => x[0]), ['text']);
 });
 
 test('pesan: kontak diblokir ditolak dan batas harian per kunci ditegakkan', async () => {

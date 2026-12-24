@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import * as brandMod from './brand.js';
 import { mergeComplaint, profileText } from './complaint.js';
 import { agentCfg, shouldStart, begin as beginForm, step as formStep, checkSlots } from './crm-agent.js';
+import { feedbackStep, feedbackEntry } from './feedback-chat.js';
 
 const BACKOFF = [1000, 3000, 9000]; // jeda antar percobaan kirim
 const ATTEMPTS = 3;
@@ -353,9 +354,20 @@ export async function processIncoming(msg, d) {
     };
     p = (d.plan || plan)(conv, { text: msg.text, caption: msg.caption, kind: msg.kind, ts: msg.ts }, S, now, ctx);
   }
+  // Penilaian lewat chat (setelah konfirmasi jadwal): nilai 1-5 lalu kritik/saran. Bukan jawaban -> ditutup, lanjut biasa.
+  let fbX = null;
+  if (!alreadyReplied && conv.feedback) {
+    try {
+      fbX = feedbackStep(conv, { text: msg.text, kind: msg.kind, mode: conv.mode, A: agentCfg(S), now });
+      if (fbX.consumed) p = { ...p, replies: fbX.replies.map((text) => ({ text, kind: 'feedback', commit: () => {} })), attention: null };
+    } catch (e) {
+      console.error('[penilaian] dilewati:', e?.name || 'galat');
+      conv.feedback = null;
+    }
+  }
   // Agen CRM: lead Hot -> formulir data; jawaban formulir ditangani agen (bukan balasan biasa).
   let agentX = null;
-  if (!alreadyReplied && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot' && !msg.fromPhone) {
+  if (!alreadyReplied && !fbX?.consumed && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot' && !msg.fromPhone) {
     try {
       const lead0 = findLead(d, msg.phone, msg.lid) || res?.lead || null;
       if (shouldStart(conv, lead0, S)) await beginForm(d, conv, lead0, now);
@@ -480,6 +492,8 @@ export async function processIncoming(msg, d) {
       patch.termsAccepted = agentX.terms;
       patch.termsHistory = [...(Array.isArray(lead.termsHistory) ? lead.termsHistory : []), agentX.terms].slice(-20);
     }
+    // Penilaian selesai: disimpan di lead, dikirim ke Acesio oleh penjaga sinkron (dicoba ulang bila gagal).
+    if (fbX?.submit) patch.feedbacks = [...(Array.isArray(lead.feedbacks) ? lead.feedbacks : []), feedbackEntry(fbX.submit, now)].slice(-20);
     if (Object.keys(patch).length) {
       d.leads.update(lead.id, patch);
       lead = findLead(d, msg.phone, msg.lid) || lead;

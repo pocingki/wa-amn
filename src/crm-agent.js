@@ -6,11 +6,14 @@
 import { randomUUID } from 'node:crypto';
 import { FORM_IDS, BOOKING_IDS, parseReply, formMessage, remainingMessage, monthLabel, withHints } from './crm-form.js';
 import { applyReplyEffect, fill } from './bot-plan.js';
+import { FEEDBACK_DEFAULTS } from './feedback-chat.js';
 
 export const TERMS_MAX = 700; // teks S&K + ringkasan + petunjuk harus muat di satu pesan bertombol (batas WhatsApp 1024)
 export const TERMS_BUTTONS = [{ id: 'sk_setuju', title: 'Saya Setuju' }, { id: 'sk_ubah', title: 'Ubah Data' }];
 const DEFAULT_DP = 'Untuk reservasi jadwal pelayanan, kakak diwajibkan membayarkan down payment (DP) Rp 50.000,- ke rekening\nBRI : 112101000674567\nAn PT. ACESIO TERAPI INDONESIA\n\nJadwal dikonfirmasi setelah bukti pembayaran DP dikirimkan';
-export const SCHEDULE_DEFAULT = 'Halo Kak {nama}, jadwal terapi Kakak di {klinik} sudah dibuat: {tanggal} pukul {jam} WIB.\nMohon datang 10 menit lebih awal agar durasi terapi tidak berkurang.\n\nKami juga ingin mendengar kritik & saran Kakak tentang pelayanan kami: {link}\n\nTerima kasih.';
+export const SCHEDULE_DEFAULT = 'Halo Kak {nama}, jadwal terapi Kakak di {klinik} sudah dibuat: {tanggal} pukul {jam} WIB.\nMohon datang 10 menit lebih awal agar durasi terapi tidak berkurang.';
+// Bawaan sebelum penilaian lewat chat (masih memuat link Kritik & Saran): dimigrasikan ke bawaan baru saat dimuat.
+export const OLD_SCHEDULE_DEFAULT = 'Halo Kak {nama}, jadwal terapi Kakak di {klinik} sudah dibuat: {tanggal} pukul {jam} WIB.\nMohon datang 10 menit lebih awal agar durasi terapi tidak berkurang.\n\nKami juga ingin mendengar kritik & saran Kakak tentang pelayanan kami: {link}\n\nTerima kasih.';
 
 export const AGENT_DEFAULTS = {
   enabled: false,
@@ -27,6 +30,10 @@ export const AGENT_DEFAULTS = {
   dpMessage: DEFAULT_DP,
   // Dikirim saat admin Acesio membuat jadwal untuk Calon Customer (hanya dalam 24 jam sejak pesan terakhir customer).
   scheduleMessage: SCHEDULE_DEFAULT,
+  // Penilaian lewat chat (ikut di pesan konfirmasi jadwal): satu nilai 1-5 dari daftar pilihan, lalu kritik/saran.
+  ratingQuestion: FEEDBACK_DEFAULTS.ratingQuestion,
+  commentQuestion: FEEDBACK_DEFAULTS.commentQuestion,
+  thanksMessage: FEEDBACK_DEFAULTS.thanksMessage,
   remindersEnabled: true, // pengingat booking untuk customer yang DP-nya lunas
   reminderH1Time: '09:00', // jam kirim pengingat H-1 (WIB)
   reminderH0Time: '07:00', // jam kirim pengingat hari H (WIB)

@@ -11,6 +11,7 @@ import { emit } from '../events.js';
 import * as retention from '../retention.js';
 import * as visits from '../patient-visits.js';
 import { agentCfg } from '../crm-agent.js';
+import { feedbackTexts, textFallback, startFeedback, RATING_ROWS, RATING_BUTTON } from '../feedback-chat.js';
 
 // Jenis pesan bawaan yang teksnya diatur di Pengaturan WA-AMN (bukan dikirim aplikasi). Hanya pesan biasa dalam
 // jendela 24 jam (gratis); di luar itu ditolak 409 WINDOW_CLOSED, TIDAK memakai template berbayar.
@@ -117,8 +118,10 @@ async function sendMessage(ctx, b) {
   if (!isObj(b)) return bad('Body harus berupa objek JSON');
   const phone = normPhone(b.phone);
   if (!phone) return bad('Nomor tidak valid (8-15 digit)');
-  // kind (opsional): pesan bawaan WA-AMN. scheduleConfirm = konfirmasi jadwal + link Kritik & Saran; teks dari
-  // Pengaturan > Agen CRM, diisi dari vars ({nama} {tanggal} {jam} {layanan} {link}). Tanpa kind: `text` apa adanya.
+  // kind (opsional): pesan bawaan WA-AMN. scheduleConfirm = konfirmasi jadwal + penilaian lewat chat; teks dari
+  // Pengaturan > Agen CRM, diisi dari vars ({nama} {tanggal} {jam} {layanan}). vars.ref = id jadwal di Acesio:
+  // bila ada, pertanyaan nilai ikut dengan daftar pilihan "Beri nilai" (1-5) dan bot menunggu jawabannya.
+  // Tanpa kind: `text` apa adanya.
   const kind = b.kind == null || b.kind === '' ? null : String(b.kind);
   if (kind && !APP_KINDS.includes(kind)) return bad(`kind harus salah satu dari: ${APP_KINDS.join(', ')}`);
   const vars = {};
@@ -140,14 +143,16 @@ async function sendMessage(ctx, b) {
     connect.refundMessageQuota(ctx.app.id);
     return { status: 409, body: { error: 'Customer belum chat dalam 24 jam terakhir: pesan gratis tidak bisa dikirim. Hubungi customer secara manual.', code: 'WINDOW_CLOSED', last_customer_at: last ? new Date(last).toISOString() : null } };
   }
-  const via = 'text';
-  const stored = text;
+  // Penilaian: satu pesan daftar (konfirmasi + pertanyaan) bila muat 1024 karakter, selain itu teks lalu daftar.
+  const rate = kind === 'scheduleConfirm' && /^[A-Za-z0-9_-]{1,40}$/.test(vars.ref || '') ? feedbackTexts(agentCfg(S0)).ratingQuestion : '';
+  let via = 'text';
+  let stored = rate ? `${text}\n\n${rate}` : text;
   let waId;
   if (dry) waId = `dry-${randomUUID().slice(0, 8)}`;
   else {
     try {
-      const send = ctx.sendText || (await import('../whatsapp.js')).sendText;
-      ({ waId } = (await send(jid, text)) || {});
+      const wa = ctx.sendText ? null : await import('../whatsapp.js');
+      ({ waId, via, stored } = await deliver({ jid, text, rate, send: ctx.sendText || wa.sendText, sendList: ctx.sendText ? ctx.sendList : wa.sendList }));
     } catch (e) {
       if (e?.code === 'WINDOW_CLOSED') {
         connect.refundMessageQuota(ctx.app.id);
@@ -166,26 +171,51 @@ async function sendMessage(ctx, b) {
   }
   if (!conv) conv = C.getOrCreate(phone, jid, String(b.name ?? '').trim().slice(0, 100)).conv;
   const m = C.addMessage(conv, 'bot', stored, Date.now());
-  Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: 'app', sender: `app:${ctx.app.name}` });
+  Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: rate ? 'schedule_confirm' : 'app', sender: `app:${ctx.app.name}` }, via === 'list' ? { list: RATING_ROWS.map((r) => r.title), listButton: RATING_BUTTON } : {});
+  if (rate) startFeedback(conv, { ref: vars.ref, bookingId: lead?.bookingId, now: Date.now() });
   C.save(conv);
   emit('message:new', { phone, by: 'bot', type: 'text' });
   ctx.audit('v1.message.kirim', { phone, app: ctx.app.app, via, dryRun: dry || undefined });
   return okRes({ ok: true, waId: waId || null, conversation: phone, dryRun: dry, via });
 }
 
+/**
+ * Kirim pesan; bila ada pertanyaan nilai (rate), sertakan daftar pilihan "Beri nilai" 1-5.
+ * Satu pesan daftar bila muat 1024 karakter, selain itu teks lalu daftar. Daftar gagal -> teks + "balas angka 1-5".
+ * Gagal mengirim pesan utama dilempar ke pemanggil. -> { waId, via: 'text'|'list', stored }
+ */
+export async function deliver({ jid, text, rate = '', send, sendList = null }) {
+  if (!rate) { const r = await send(jid, text); return { waId: r?.waId, via: 'text', stored: text }; }
+  const list = async (body) => {
+    if (typeof sendList !== 'function') return null;
+    try { return (await sendList(jid, body, RATING_BUTTON, RATING_ROWS)) || {}; } catch { return null; }
+  };
+  const combined = `${text}\n\n${rate}`;
+  const fallback = `${text}\n\n${textFallback(rate)}`;
+  if (combined.length <= 1024) {
+    const r = await list(combined);
+    if (r) return { waId: r.waId, via: 'list', stored: combined };
+    const t = await send(jid, fallback);
+    return { waId: t?.waId, via: 'text', stored: fallback };
+  }
+  const t = await send(jid, text);
+  const r = await list(rate);
+  if (!r) await send(jid, textFallback(rate)).catch(() => {});
+  return { waId: t?.waId, via: r ? 'list' : 'text', stored: r ? combined : fallback };
+}
+
 const LONG_DAY = (ymd) => {
   const t = Date.parse(`${ymd}T12:00:00+07:00`);
   return Number.isNaN(t) ? ymd : new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' }).format(new Date(t));
 };
-/** Teks pesan bawaan dari Pengaturan. Tanggal YYYY-MM-DD ditulis lengkap; {link} wajib ada (ditambahkan bila tidak ada di teks). */
+/** Teks pesan bawaan dari Pengaturan. Tanggal YYYY-MM-DD ditulis lengkap. Baris berisi {link} (teks lama) dibuang. */
 export function kindText(kind, vars, S) {
   if (kind !== 'scheduleConfirm') return '';
   const A = agentCfg(S);
   const v = { klinik: S?.brandName || '', ...vars };
   if (/^\d{4}-\d{2}-\d{2}$/.test(v.tanggal || '')) v.tanggal = LONG_DAY(v.tanggal);
-  let t = String(A.scheduleMessage || '');
-  if (v.link && !/\{link\}/i.test(t)) t += '\n\nKritik & saran: {link}';
-  return t.replace(/\{(nama|tanggal|jam|layanan|klinik|link)\}/gi, (_, k) => v[k.toLowerCase()] || '').replace(/[ \t]{2,}/g, ' ').replace(/ ([,.])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
+  const t = String(A.scheduleMessage || '').split('\n').filter((l) => !/\{link\}/i.test(l)).join('\n');
+  return t.replace(/\{(nama|tanggal|jam|layanan|klinik)\}/gi, (_, k) => v[k.toLowerCase()] || '').replace(/[ \t]{2,}/g, ' ').replace(/ ([,.])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function postEvent(ctx, b) {

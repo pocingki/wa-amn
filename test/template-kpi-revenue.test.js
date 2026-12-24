@@ -52,6 +52,23 @@ test('[MOCK Watzap] sendButtons: POST /interactive_messages action send_buttons 
   await assert.rejects(api.sendButtons('6281200000001', 'x', []), /1-3/);
 });
 
+test('[MOCK Watzap] sendList: POST /interactive_messages action send_list (bentuk SDK resmi); validasi', async () => {
+  let body = null;
+  const api = createWatzapApi({ apiKey: 'kunci-uji', fetchImpl: async (url, init) => { body = { url, ...JSON.parse(init.body) }; return new Response(JSON.stringify({ status: '200', data: { wamid: 'wamid.LISTABCDEFGH' } }), { status: 200 }); } });
+  const rows = [{ id: 'nilai_5', title: '5 - Sangat puas' }, { id: 'nilai_1', title: '1 - Sangat tidak puas' }];
+  const r = await api.sendList('6281200000001', 'Beri nilai?', 'Beri nilai', rows);
+  assert.equal(r.messageId, 'wamid.LISTABCDEFGH');
+  assert.match(body.url, /\/interactive_messages$/);
+  assert.equal(body.action, 'send_list');
+  assert.equal(body.api_key, 'kunci-uji');
+  assert.equal(body.button_text, 'Beri nilai');
+  assert.deepEqual(body.sections, [{ rows }]);
+  await assert.rejects(api.sendList('6281200000001', 'x', 'Beri nilai', []), /1-10/);
+  await assert.rejects(api.sendList('6281200000001', 'x', 'Beri nilai', [{ id: 'a', title: 'Judul pilihan yang terlalu panjang' }]), /24 karakter/);
+  await assert.rejects(api.sendList('6281200000001', 'x', 'Teks tombol yang terlalu panjang', rows), /20 karakter/);
+  await assert.rejects(api.sendList('6281200000001', 'x'.repeat(1025), 'Beri nilai', rows), /1024/);
+});
+
 test('pengingat H-1: dalam 24 jam pesan biasa; di luar 24 jam pakai template bila diatur, tanpa template ditandai perlu perhatian', async () => {
   const now = wib(2026, 12, 5, 9, 30);
   const S0 = { crmAgent: { enabled: true, remindersEnabled: true, reminderH1Time: '09:00' }, brandName: 'Klinik Uji' };

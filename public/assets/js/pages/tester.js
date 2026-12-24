@@ -98,6 +98,15 @@ export async function mount(el) {
         <label class="flex items-center gap-2"><input type="checkbox" id="t-stale"> Pesan basi (lebih lama dari ${esc(S.staleMinutes ?? 10)} menit)</label>
         <p class="text-xs text-gray-600">Dua pilihan di atas berlaku untuk pesan berikutnya yang Anda kirim.</p>
         <div class="border-t border-gray-100 pt-3 space-y-2">
+          <div class="font-medium">Konfirmasi jadwal dari Acesio</div>
+          <div class="flex flex-wrap items-end gap-2">
+            <div><label for="t-sc-day" class="block text-xs text-gray-600 mb-1">Tanggal</label><input id="t-sc-day" type="date" class="${INP} !w-40"></div>
+            <div><label for="t-sc-time" class="block text-xs text-gray-600 mb-1">Jam</label><input id="t-sc-time" type="time" value="10:00" class="${INP} !w-28"></div>
+            <button type="button" data-t="schedule" class="${BTN_LIGHT}">Simulasikan jadwal dibuat</button>
+          </div>
+          <p class="text-xs text-gray-600">Seolah admin Acesio membuat jadwal untuk customer ini: pesan konfirmasi + tombol "Beri nilai" dikirim, lalu balasan berikutnya masuk alur penilaian. Tanggal kosong = besok. Tidak ada yang dikirim ke Acesio.</p>
+        </div>
+        <div class="border-t border-gray-100 pt-3 space-y-2">
           <label for="t-pr" class="block font-medium">Balasan admin dari HP</label>
           <div class="flex flex-wrap gap-2"><input id="t-pr" class="${INP} flex-1 min-w-40" placeholder="Isi balasan admin"><button type="button" data-t="phone-reply" class="${BTN_LIGHT}">Kirim dari HP</button></div>
           <p class="text-xs text-gray-600">Mensimulasikan admin membalas lewat aplikasi WhatsApp di HP; bila "ambil alih otomatis" aktif, mode berubah ke admin.</p>
@@ -107,6 +116,7 @@ export async function mount(el) {
         <div class="font-semibold text-brand-800">Aturan yang diuji</div>
         <p><b>Status Lead:</b> Cold = pesan masuk pertama kali dari nomor ini. Jika leadRule di keywords.json = platform, pesan itu juga harus memuat keyword platform. Warm = customer menanyakan harga atau layanan (atau skor percakapan mencapai batas). Hot = ada booking/transfer/pembayaran dst (daftar di keywords.json).</p>
         <p><b>Patient / Inactive:</b> Patient = kunjungan customer tercatat di Acesio; Inactive = tidak berkunjung melewati batas hari di Pengaturan (bawaan 90). Keduanya berasal dari data Acesio, jadi tidak bisa dipicu dari Tester. Patient yang chat tidak turun ke Cold/Warm, tetapi bisa naik ke Hot; Inactive yang chat lagi menjadi Warm.</p>
+        <p><b>Tombol:</b> tombol S&amp;K dan daftar "Beri nilai" tampil seperti di WhatsApp dan bisa diklik; klik = customer menekan tombol itu. Di WhatsApp asli tampilannya bisa sedikit berbeda menurut HP.</p>
         <p>Untuk Warm: kirim "berapa harganya?". Untuk Hot: kirim "sudah transfer". Chat di sini tidak dikirim ke WhatsApp dan tidak masuk CRM asli.</p>
       </div>
     </div>
@@ -171,7 +181,7 @@ async function switchTo(raw) {
 function renderBody() {
   const b = $('#t-body');
   if (!b) return;
-  b.innerHTML = chatHTML(mergeChips(msgs, chips), (m) => ({ own: m.by === 'customer' }));
+  b.innerHTML = chatHTML(mergeChips(msgs, chips), (m) => ({ own: m.by === 'customer', tap: m.by !== 'customer' }));
   b.scrollTop = b.scrollHeight;
 }
 
@@ -254,6 +264,16 @@ async function resync(p, before) {
 const snapshot = () => ({ messages: msgs.map((m) => ({ ...m })), status: { ...st }, needsAttention: attn.on, attentionReason: attn.reason });
 
 async function onAction(e) {
+  // Tekan tombol / pilih baris daftar di gelembung bot: terkirim sebagai balasan customer, seperti di WhatsApp
+  // (Watzap meneruskan judul tombol/baris sebagai teks).
+  const rep = e.target.closest('#t-body [data-reply]');
+  if (rep) {
+    if (rep.disabled) return;
+    rep.closest('details')?.removeAttribute('open');
+    const p = phone;
+    chain = chain.then(() => handle(p, { text: rep.dataset.reply })).catch((err) => toast(err.message, true));
+    return;
+  }
   const k = e.target.closest('[data-k]');
   if (k) { submit(k.dataset.k); return; }
   const b = e.target.closest('[data-t],[data-h]');
@@ -279,6 +299,15 @@ async function onAction(e) {
       st = r.status; stAt = Date.now();
       chip(st.mode === 'admin' ? `${S.adminName} mengambil alih percakapan` : 'Percakapan dikembalikan ke bot');
       await resync(phone, { ...before, status: st });
+      return;
+    } else if (b.dataset.t === 'schedule') {
+      const before = snapshot();
+      const p = phone;
+      const r = await send('/api/tester/schedule-confirm', { phone: p, tanggal: $('#t-sc-day').value || undefined, jam: $('#t-sc-time').value || undefined });
+      if (gone || p !== phone) return;
+      chip('Acesio membuat jadwal (simulasi): konfirmasi jadwal + permintaan nilai dikirim');
+      setView(r.view);
+      await resync(p, before);
       return;
     } else if (b.dataset.t === 'phone-reply') {
       const inp = $('#t-pr');

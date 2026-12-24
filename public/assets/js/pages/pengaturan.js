@@ -89,6 +89,7 @@ export function buildSettingsPatch(v, cur = {}) {
     p.crmAgent = {
       enabled: v.crmEnabled === 'on', askBooking: v.crmAskBooking === 'on', autoSubmit: v.crmAutoSubmit === 'on', remindersEnabled: v.crmReminders === 'on',
       formIntro: clip('crmFormIntro', 1000), termsText: terms, dpMessage: clip('crmDpMessage', 1000), scheduleMessage: clip('crmSchedule', 1000),
+      ratingQuestion: clip('crmRateQ', 500), commentQuestion: clip('crmRateC', 500), thanksMessage: clip('crmRateT', 500),
       dpAmount: clip('crmDpAmount', 60), bankAccounts: clip('crmBank', 600),
       reminderH1Time: hhmm('crmH1Time', 'Jam pengingat H-1'), reminderH0Time: hhmm('crmH0Time', 'Jam pengingat hari H'),
       reminderH1Message: clip('crmH1Message', 1000), reminderH0Message: clip('crmH0Message', 1000),
@@ -491,7 +492,7 @@ function bindTabs() {
 function render() {
   const S = getSettings(), N = S.notify || {};
   const A = { ...AI_DEFAULTS, ...(S.ai && typeof S.ai === 'object' ? S.ai : {}) };
-  const A_CRM = { enabled: false, askBooking: true, autoSubmit: true, formIntro: '', dpMessage: '', termsText: '', termsVersion: 0, termsUpdatedAt: 0, scheduleMessage: '', dpAmount: '', bankAccounts: '', remindersEnabled: true, reminderH1Time: '09:00', reminderH0Time: '07:00', reminderH1Message: '', reminderH0Message: '', ...(S.crmAgent && typeof S.crmAgent === 'object' ? S.crmAgent : {}) };
+  const A_CRM = { enabled: false, askBooking: true, autoSubmit: true, formIntro: '', dpMessage: '', termsText: '', termsVersion: 0, termsUpdatedAt: 0, scheduleMessage: '', ratingQuestion: '', commentQuestion: '', thanksMessage: '', dpAmount: '', bankAccounts: '', remindersEnabled: true, reminderH1Time: '09:00', reminderH0Time: '07:00', reminderH1Message: '', reminderH0Message: '', ...(S.crmAgent && typeof S.crmAgent === 'object' ? S.crmAgent : {}) };
   const dis = canEdit ? '' : 'disabled';
   const TP = { reminderH1: { name: '', language: 'id', params: {}, ...(S.waTemplates?.reminderH1 || {}) } };
   const KT = S.kpiTargets || {};
@@ -620,9 +621,13 @@ function render() {
         ${field('Nomor rekening (opsional)', `<textarea name="crmBank" rows="2" class="${INP}" maxlength="600" placeholder="BRI 1234567890 a.n. Nama Klinik" ${dis}>${esc(A_CRM.bankAccounts)}</textarea>`, 'Hanya dipakai bila pesan memuat {rekening}. Satu rekening per baris.')}
         <div id="q-assets" class="space-y-3">${assetRows(brandInfo, !canEdit, ['qris'])}</div>
       </fieldset>
-      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Konfirmasi jadwal + Kritik &amp; Saran</legend>
+      <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Konfirmasi jadwal + penilaian lewat chat</legend>
         <p class="text-xs text-gray-600">Dikirim otomatis saat admin Acesio membuat jadwal untuk Calon Customer. Hanya dikirim dalam 24 jam sejak pesan terakhir customer (gratis, tanpa template). Lewat dari itu tidak dikirim, dan Acesio meminta admin menghubungi customer manual. Nama terapis tidak disebut.</p>
-        ${field('Isi pesan', `<textarea name="crmSchedule" rows="7" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.scheduleMessage)}</textarea>`, '{nama} {tanggal} {jam} {layanan} {klinik}, dan {link} = link form Kritik &amp; Saran (wajib ada; tanpa {link}, link ditambahkan di akhir pesan)')}
+        ${field('Isi pesan konfirmasi', `<textarea name="crmSchedule" rows="5" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.scheduleMessage)}</textarea>`, '{nama} {tanggal} {jam} {layanan} {klinik}')}
+        <p class="text-xs text-gray-600">Di bawah pesan konfirmasi ditambahkan pertanyaan nilai dengan tombol <b>Beri nilai</b>: customer tinggal menekan 1 sampai 5. Setelah itu bot menanyakan kritik &amp; saran (boleh dilewati). Hasilnya masuk ke menu Kritik &amp; Saran di Acesio. Nilai rendah tidak dialihkan ke admin.</p>
+        ${field('Pertanyaan nilai', `<textarea name="crmRateQ" rows="2" class="${INP}" maxlength="500" ${dis}>${esc(A_CRM.ratingQuestion)}</textarea>`, 'Menilai pelayanan admin selama booking.')}
+        ${field('Pertanyaan kritik & saran', `<textarea name="crmRateC" rows="2" class="${INP}" maxlength="500" ${dis}>${esc(A_CRM.commentQuestion)}</textarea>`, 'Sebutkan bahwa customer bisa membalas LEWATI.')}
+        ${field('Ucapan terima kasih', `<textarea name="crmRateT" rows="2" class="${INP}" maxlength="500" ${dis}>${esc(A_CRM.thanksMessage)}</textarea>`)}
       </fieldset>
       <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Pengingat booking (H-1 dan hari H)</legend>
         ${chk('crmReminders', A_CRM.remindersEnabled, 'Kirim pengingat booking', 'Hanya untuk customer yang DP-nya lunas (tahap Won) dan punya data booking. Tanggal dan jam diambil dari data lead, jadi koreksi admin ikut terpakai. Tidak dikirim bila ditolak Acesio.', dis)}

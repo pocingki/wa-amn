@@ -143,6 +143,14 @@ export function createWatzapProvider({ apiKey, webhookToken, baseUrl, host = '',
     return { waId: res?.messageId ? `watzap:${res.messageId}` : undefined };
   }
 
+  // Pesan daftar pilihan (penilaian). Gagal dilempar ke pemanggil (yang lalu mengirim teks biasa).
+  async function providerSendList(jid, text, buttonText, rows, opts) {
+    await init();
+    const res = await api.sendList(phoneFromJid(jid), text, buttonText, rows, opts);
+    if (res?.messageId) poller?.track(res.messageId, `watzap:${res.messageId}`);
+    return { waId: res?.messageId ? `watzap:${res.messageId}` : undefined };
+  }
+
   async function providerSendText(jid, text) {
     await init();
     try {
@@ -233,6 +241,7 @@ export function createWatzapProvider({ apiKey, webhookToken, baseUrl, host = '',
     sendText: providerSendText,
     sendTemplate: providerSendTemplate,
     sendButtons: providerSendButtons,
+    sendList: providerSendList,
     getAdapter: () => ({ provider: 'watzap', sendText: (jid, text) => providerSendText(jid, text), lidToPhone: async () => null }),
   };
 }

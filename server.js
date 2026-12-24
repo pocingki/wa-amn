@@ -521,7 +521,7 @@ async function startAcesioSync() {
   if (process.env.NODE_ENV === 'test') return;
   try {
     const [{ createSync }, crmApi, acesioBooking] = await Promise.all([import('./src/acesio-sync.js'), import('./src/api/crm.js'), import('./src/acesio-booking.js')]);
-    createSync({ ...crmApi.syncDeps(), statuses: (ids) => acesioBooking.fetchStatuses(ids), log: (...a) => console.warn('[acesio-sync]', ...a) }).start();
+    createSync({ ...crmApi.syncDeps(), statuses: (ids) => acesioBooking.fetchStatuses(ids), postFeedback: (b) => acesioBooking.postFeedback(b), log: (...a) => console.warn('[acesio-sync]', ...a) }).start();
   } catch (e) { console.error('[acesio-sync] tidak aktif:', e?.name || 'galat'); }
 }
 

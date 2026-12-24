@@ -196,6 +196,30 @@ export function createWatzapApi({
       });
       return { messageId: findMessageId(json) };
     },
+    /**
+     * Pesan daftar pilihan (hanya dalam jendela 24 jam). rows: [{ id, title, description? }] 1-10,
+     * judul baris maks 24 karakter, deskripsi maks 72, teks tombol maks 20. Batas mengikuti WhatsApp (Meta).
+     * Bentuk permintaan mengikuti SDK resmi @watzapid/sdk 0.2.0 (sendList -> POST /interactive_messages, action send_list).
+     * Pilihan customer masuk lewat webhook sebagai teks judul baris (list_reply.title).
+     */
+    async sendList(to, body, buttonText, rows, { title = '', footer = '' } = {}) {
+      const list = Array.isArray(rows) ? rows : [];
+      if (list.length < 1 || list.length > 10) throw new WatzapError('validation', { message: 'Pilihan daftar harus 1-10.' });
+      for (const r of list) {
+        if (!r?.id || !r?.title || [...String(r.title)].length > 24) throw new WatzapError('validation', { message: 'Judul pilihan wajib dan maksimal 24 karakter.' });
+        if (r.description && [...String(r.description)].length > 72) throw new WatzapError('validation', { message: 'Keterangan pilihan maksimal 72 karakter.' });
+      }
+      const label = String(buttonText || '');
+      if (!label || [...label].length > 20) throw new WatzapError('validation', { message: 'Teks tombol daftar wajib dan maksimal 20 karakter.' });
+      const text = needText(body, 'Isi pesan');
+      if (text.length > 1024) throw new WatzapError('validation', { message: 'Isi pesan daftar maksimal 1024 karakter.' });
+      const json = await call('/interactive_messages', {
+        action: 'send_list', phone_no: needPhone(to), body: text, button_text: label,
+        sections: [{ ...(title ? { title: String(title).slice(0, 24) } : {}), rows: list.map((r) => ({ id: String(r.id), title: String(r.title), ...(r.description ? { description: String(r.description) } : {}) })) }],
+        ...(footer ? { footer: String(footer) } : {}),
+      });
+      return { messageId: findMessageId(json) };
+    },
     /** Kirim gambar dari URL https publik. -> { messageId|null } */
     async sendImageUrl(to, url, caption = '') {
       const json = await call('/waba_send_image_url', { phone_no: needPhone(to), url: needUrl(url), caption: String(caption || ''), apps_source: '' });
