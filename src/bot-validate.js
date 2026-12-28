@@ -83,9 +83,21 @@ function greetingPhrases(words) {
 
 const startsWithAt = (tokens, i, phrase) => i + phrase.length <= tokens.length && phrase.every((w, j) => tokens[i + j] === w);
 
+// Kata waktu yang juga dipakai sebagai salam singkat ("siang kak"). Di tengah kalimat biasanya keterangan
+// waktu booking ("besok siang", "jam 2 sore"), jadi hanya dihitung salam di awal pesan (boleh didahului sapaan
+// seperti "kak"/"min") dan tidak diikuti kata penanda waktu ("siang ini", "sore nanti", "pagi jam 9").
+const TIME_WORDS = new Set(['pagi', 'siang', 'sore', 'malam']);
+const TIME_FOLLOWERS = new Set(['ini', 'nanti', 'besok', 'hari', 'jam', 'pukul', 'aja', 'saja', 'bisa', 'ada']);
+
+function timeWordGreetingAt(tokens, i) {
+  for (let j = 0; j < i; j++) if (!ADDRESS_WORDS.has(tokens[j])) return false;
+  return !TIME_FOLLOWERS.has(tokens[i + 1]);
+}
+
 /**
  * Pesan berisi salam: salah satu kata/frasa salam muncul seluruhnya di 3 kata pertama.
- * "p" hanya dihitung bila seluruh pesan hanya "p". Teks dinormalkan dulu (huruf kecil, tanpa tanda baca).
+ * "p" hanya dihitung bila seluruh pesan hanya "p". Kata waktu tunggal (pagi/siang/sore/malam) hanya di awal
+ * pesan (lihat timeWordGreetingAt). Teks dinormalkan dulu (huruf kecil, tanpa tanda baca).
  */
 export function isGreeting(text, greetingWords) {
   const tokens = base(text).split(' ').filter(Boolean);
@@ -96,7 +108,11 @@ export function isGreeting(text, greetingWords) {
       if (tokens.length === 1 && tokens[0] === 'p') return true;
       continue;
     }
-    for (let i = 0; i < head.length; i++) if (startsWithAt(head, i, phrase)) return true;
+    const timeWord = phrase.length === 1 && TIME_WORDS.has(phrase[0]);
+    for (let i = 0; i < head.length; i++) {
+      if (!startsWithAt(head, i, phrase)) continue;
+      if (!timeWord || timeWordGreetingAt(tokens, i)) return true;
+    }
   }
   return false;
 }

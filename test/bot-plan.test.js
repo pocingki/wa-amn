@@ -333,6 +333,23 @@ test('isGreeting: kata salam di 3 kata pertama; "p" hanya bila seluruh pesan', (
   assert.equal(isGreeting('hola amigo', ['hola']), true); assert.equal(isGreeting('halo', ['hola']), false);
   assert.equal(isGreeting('halo', []), true); // daftar kosong -> bawaan
 });
+test('isGreeting: kata waktu (pagi/siang/sore/malam) hanya salam di awal pesan, bukan keterangan waktu booking', () => {
+  for (const [t, want] of [['siang', true], ['Siang kak', true], ['pagi min, mau tanya', true], ['kak siang', true], ['min, malam', true],
+    ['malam kak', true], ['halo selamat siang', true], ['kak selamat sore', true],
+    ['besok siang', false], ['Besok siang bisa?', false], ['jam 2 sore', false], ['nanti malam buka?', false], ['mau sore aja', false],
+    ['siang ini bisa?', false], ['sore nanti ada slot?', false], ['pagi jam 9', false], ['siang hari bisa', false]])
+    assert.equal(isGreeting(t), want, t);
+  // Kata waktu yang ditulis admin sebagai frasa bebas tetap dihormati.
+  assert.equal(isGreeting('wah siang', ['wah']), true);
+});
+test('plan: nomor lama yang menulis "besok siang" tidak menerima pesan pembuka lagi', () => {
+  const S = { botEnabled: true, staleMinutes: 60, openingMessage: 'PEMBUKA', fallbackMessage: '', fallbackCooldownMinutes: 5, requiredFields: [] };
+  const conv = { mode: 'bot', openingSent: true, botStartedAt: Date.now() };
+  const p = plan(conv, { text: 'besok siang', kind: 'text', ts: Date.now() }, S, Date.now(), { isNewNumber: false });
+  assert.equal(p.replies.some((r) => r.kind === 'opening'), false);
+  const p2 = plan({ mode: 'bot', openingSent: true, botStartedAt: Date.now() }, { text: 'siang kak', kind: 'text', ts: Date.now() }, S, Date.now(), { isNewNumber: false });
+  assert.equal(p2.replies.some((r) => r.kind === 'opening'), true);
+});
 test('isGreetingOnly: salam saja (boleh sapaan kak/min), tanpa isi lain', () => {
   for (const [t, want] of [['halo', true], ['Halo kak!', true], ['selamat pagi min', true], ['p', true], ['halo mau tanya harga', false],
     ['halo, saya Budi', false], ['berapa harga', false], ['p kak', false], ['', false]]) assert.equal(isGreetingOnly(t), want, t);
