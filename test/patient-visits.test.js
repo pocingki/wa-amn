@@ -65,6 +65,15 @@ test('[MOCK Acesio] kunjungan di-approve -> kontak + kejadian -> lead menjadi Pa
   assert.equal(lead.visitCount, 1);
   assert.equal(lead.status, 'Patient');
   assert.ok(list.json.statuses.includes('Patient') && list.json.statuses.includes('Inactive'));
+  // Asal data jelas: dibuat aplikasi, bukan chat WA; tidak ditandai perlu dibalas, tanpa pesan masuk.
+  assert.equal(lead.origin, 'app:acesio');
+  assert.equal(lead.originName, 'Acesio');
+  assert.match(lead.dataReason, /aplikasi Acesio, bukan dari chat WhatsApp/);
+  assert.equal(lead.awaitingReply, false);
+  assert.equal(lead.messageCount, 0);
+  const d = (await admin.get('/api/leads/' + lead.id)).json.lead;
+  assert.match(d.statusHistory[0].reason, /bukan dari chat WhatsApp/);
+  assert.doesNotMatch(JSON.stringify(d.statusHistory), /Pesan masuk pertama/);
 });
 
 test('admin bisa memilih status Patient/Inactive manual; inactiveDays tersimpan di pengaturan', async () => {

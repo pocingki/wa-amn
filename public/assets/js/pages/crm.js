@@ -430,6 +430,23 @@ function revenueBlock(l) {
     <p class="text-xs text-gray-500">Tercatat ke KPI saat tahap Won. Koreksi di sini langsung mengubah KPI.</p></fieldset>`;
 }
 
+// Asal data lead: dari chat WhatsApp (dengan sumber iklan/platform bila ada) atau dibuat oleh aplikasi tersambung (mis. Acesio).
+const APP_LABEL = { booking: 'Acesio' };
+export function originInfo(l) {
+  const o = typeof l.origin === 'string' ? l.origin : '';
+  if (o.startsWith('app:')) {
+    const id = o.slice(4);
+    const app = APP_LABEL[id] || l.originName || id;
+    const ap = (l.apps && l.apps[id]) || {};
+    const bits = [ap.rmNo && `No RM ${ap.rmNo}`, ap.lastServices].filter(Boolean).join(' · ');
+    const why = Number(l.visitCount) >= 1 ? 'kunjungan tercatat' : 'data dikirim aplikasi';
+    return { short: `${app} (${why})`, title: `Dari ${app}`, detail: bits, viaChat: false };
+  }
+  const src = l.source || {};
+  const via = [l.platform && l.platform !== 'Lainnya' ? l.platform : '', src.adId ? 'iklan' : '', src.referralCode ? `kode ${src.referralCode}` : ''].filter(Boolean).join(', ');
+  return { short: `Chat WhatsApp${via ? ` · ${via}` : ''}`, title: 'Dari chat WhatsApp', detail: via, viaChat: true };
+}
+
 function nameCell(l) {
   const badges = [
     l.awaitingReply && pill('Perlu dibalas', 'bg-amber-100 text-amber-800'),
@@ -443,7 +460,9 @@ function nameCell(l) {
     candidate(l) && pill(l.acesioDecision === 'accepted' ? 'Sudah dijadwalkan' : 'Calon Customer', l.acesioDecision === 'accepted' ? 'bg-emerald-600 text-white' : 'bg-teal-100 text-teal-800', l.acesioDecision === 'accepted' ? 'Jadwal terapi sudah dibuat di Acesio' : 'Sudah bayar DP, menunggu jadwal terapi dari Acesio'),
     !l.phone && pill('Nomor belum terbaca', 'bg-gray-200 text-gray-700', 'Lead hanya punya LID/BSUID: nomor WhatsApp belum diketahui'),
   ].filter(Boolean).join(' ');
+  const og = originInfo(l);
   return `<div class="font-medium text-gray-900">${esc(l.name || 'Tanpa nama')}</div><div class="text-xs text-gray-500">${l.phone ? phoneSpan(l.phone) : esc(l.lid ? 'LID ' + l.lid : '-')}</div>
+    <div class="text-[11px] text-gray-500" title="${esc([og.title, og.detail].filter(Boolean).join(': '))}">Asal: ${esc(og.short)}</div>
     ${badges ? `<div class="flex flex-wrap gap-1 mt-1">${badges}</div>` : ''}
     ${hotCand(l) ? `<button type="button" data-act="confirm-hot" data-id="${esc(l.id)}" aria-label="Konfirmasi ${esc(label(l))} sebagai Hot" class="mt-1 text-xs font-medium text-red-700 underline hover:text-red-900">Konfirmasi Hot</button>` : ''}`;
 }
@@ -706,10 +725,25 @@ async function openEdit(id, trigger) {
   const hotStages = meta.hotStages && meta.hotStages.length ? meta.hotStages : ['Follow Up', 'Negosiasi / Kirim Rekening', 'Won', 'Lost'];
   const act = (a, text, cls = BTN_LIGHT) => `<button type="button" data-a="${a}" class="${cls}">${text}</button>`;
   const h3 = 'font-medium text-gray-700 text-sm mb-1';
+  const og = originInfo(l);
+  const firstHist = l.statusHistory[0];
+  const originRows = [
+    ['Asal', og.title],
+    og.detail ? [og.viaChat ? 'Sumber' : 'Rincian', og.detail] : null,
+    ['Masuk pertama', fmtDT(l.createdAt)],
+    og.viaChat && l.firstMessage ? ['Pesan pertama', l.firstMessage] : null,
+    og.viaChat && l.keyword ? ['Kata kunci', l.keyword] : null,
+    l.source?.sourceUrl ? ['Link iklan/sumber', l.source.sourceUrl] : null,
+    ['Keterangan', l.dataReason || firstHist?.reason || '-'],
+  ].filter(Boolean);
+  const originBox = `<fieldset class="border border-gray-200 rounded-lg p-3"><legend class="${h3} px-1">Asal data</legend>
+      <dl class="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-sm">${originRows.map(([k, v]) => `<dt class="text-gray-500">${esc(k)}</dt><dd class="text-gray-800 break-words">${esc(v)}</dd>`).join('')}</dl>
+    </fieldset>`;
 
   modal('Edit lead', `<div id="lm" class="space-y-4">
     ${l.blocked ? '<p class="text-sm bg-gray-100 text-gray-700 rounded-lg p-2">Lead ini diblokir: tersembunyi dari daftar dan statistik.</p>' : ''}
     ${hotCand(l) ? `<div class="text-sm bg-orange-50 text-orange-800 rounded-lg p-3 flex items-center justify-between gap-3"><span><b>Kandidat Hot:</b> ${esc(l.hotCandidate.reason || '')}</span>${act('confirm-hot', 'Konfirmasi Hot', BTN_DARK)}</div>` : ''}
+    ${originBox}
     ${field('Nama', `<input name="name" maxlength="200" class="${INP}" value="${esc(l.name)}">`, l.waName ? `Nama WhatsApp: ${esc(l.waName)}` : '')}
     <div class="block text-sm font-medium text-gray-700">No WA<div class="mt-1 font-normal flex flex-wrap items-center gap-2">${l.phone
       ? `<span class="${INP} bg-gray-100 !w-auto">${phoneSpan(l.phone)}</span><button type="button" data-a="copy-phone" data-phone="${esc(l.phone)}" aria-label="Salin nomor WhatsApp (angka)" class="text-xs font-medium px-2 py-1 rounded border border-gray-300 hover:bg-gray-50">Salin</button>`

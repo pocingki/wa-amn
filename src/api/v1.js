@@ -95,7 +95,17 @@ function putContact(ctx, phoneRaw, b) {
     const r = L.createFromConversation({ phone, lid: conv?.lid || null, name: name || conv?.name || '', firstMessage: '', customerCount: 0 });
     lead = r.lead;
     created = !r.existed;
-    store.update(lead.id, { origin: `app:${ctx.app.app}` });
+    // Kontak dibuat oleh aplikasi (mis. Acesio), bukan chat WA: catat asalnya dengan jelas dan jangan tandai
+    // seolah customer mengirim pesan (tidak "perlu dibalas", tidak ada pesan masuk).
+    // Kunci 'booking' (Booking Live) adalah sambungan Acesio: tampilkan sebagai Acesio supaya tidak membingungkan.
+    const appLabel = ctx.app.app === 'booking' ? 'Acesio' : (ctx.app.name || ctx.app.app);
+    const why = `Dibuat otomatis oleh aplikasi ${appLabel}, bukan dari chat WhatsApp`;
+    const hist = Array.isArray(lead.statusHistory) ? lead.statusHistory.map((h, i) => (i === 0 ? { ...h, reason: why } : h)) : [];
+    lead = store.update(lead.id, {
+      origin: `app:${ctx.app.app}`, originName: String(appLabel).slice(0, 60),
+      dataReason: why, statusReason: why, statusHistory: hist,
+      messageCount: 0, lastCustomerMessageAt: null, lastMessageAt: null,
+    });
   }
   const patch = {};
   if (name && !lead.name) patch.name = name;
