@@ -60,9 +60,13 @@ const closed = (lead) => !!(lead && (lead.hotStage === 'Won' || lead.hotStage ==
 
 /** Perlu memulai formulir? Lead Hot, atau customer menyatakan mau terapi/booking; bot memegang kendali dan nomornya diketahui. */
 export function shouldStart(conv, lead, S, text = '') {
-  const A = agentCfg(S);
-  if (!A.enabled || closed(lead) || conv.form || conv.mode !== 'bot' || !conv.phoneKnown) return false;
-  return !!((lead && lead.status === 'Hot Leads') || bookingIntent(text, A.bookingTriggers));
+  if (!canStart(conv, lead, S)) return false;
+  return !!((lead && lead.status === 'Hot Leads') || bookingIntent(text, agentCfg(S).bookingTriggers));
+}
+
+/** Formulir boleh dimulai sekarang (tanpa melihat isi pesan)? Dipakai juga saat AI menandai niat booking ([BOOKING]). */
+export function canStart(conv, lead, S) {
+  return !!(agentCfg(S).enabled && !closed(lead) && !conv.form && conv.mode === 'bot' && conv.phoneKnown);
 }
 
 export async function begin(d, conv, lead, now) {

@@ -9,7 +9,7 @@ import { plan, setMode, applyReplyEffect, fill } from './bot-plan.js';
 import fs from 'node:fs';
 import * as brandMod from './brand.js';
 import { mergeComplaint, profileText } from './complaint.js';
-import { agentCfg, shouldStart, begin as beginForm, step as formStep, checkSlots, bookingIntent, TERMS_BUTTONS } from './crm-agent.js';
+import { agentCfg, shouldStart, canStart, begin as beginForm, step as formStep, checkSlots, bookingIntent, TERMS_BUTTONS } from './crm-agent.js';
 import { feedbackStep, applyFeedback, RATING_ROWS, textFallback } from './feedback-chat.js';
 import { partsOf, sendPart, rememberChoice, pickChoice, numberedText } from './bubbles.js';
 
@@ -276,7 +276,7 @@ async function resolveAi(d, S, conv, msg, message, key, now) {
   if (res?.ok) {
     const text = typeof res.text === 'string' ? res.text.trim() : '';
     if (text) {
-      const meta = res.meta && (res.meta.complaint || res.meta.emergency) ? res.meta : null;
+      const meta = res.meta && (res.meta.complaint || res.meta.emergency || res.meta.booking) ? res.meta : null;
       keepAiText(d, conv, message, text, meta);
       return { send: { kind: 'ai', text, aiKey, meta }, attention: null };
     }
@@ -408,6 +408,36 @@ export async function processIncoming(msg, d) {
       console.error('[agen-crm] dilewati:', e?.name || 'galat'); // galat agen tidak boleh menghentikan balasan biasa
     }
   }
+  // AI menandai niat booking ([BOOKING]) untuk kalimat yang tidak cocok dengan kata pemicu: formulir booking
+  // (+ info DP) dikirim menggantikan jawaban AI, supaya AI tidak pernah mengatur jadwal sendiri.
+  // Jawaban AI diminta lebih awal di sini dan dipakai ulang saat pengiriman (tidak ada panggilan AI kedua).
+  let aiPre = null;
+  if (!agentX && !conv.form && !alreadyReplied && !fbX?.consumed && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot'
+    && !msg.fromPhone && p.replies.some((r) => r.needsAi)) {
+    const lead0 = findLead(d, msg.phone, msg.lid) || res?.lead || null;
+    if (canStart(conv, lead0, S)) {
+      aiPre = await resolveAi(d, S, conv, msg, message, key, now);
+      const meta = aiPre.send?.meta;
+      if (meta?.booking && !meta.emergency) {
+        try {
+          await beginForm(d, conv, lead0, now);
+          const slots = await checkSlots(d, { conv, msg, now });
+          const x = formStep({ conv, msg, S, now, slots, qris: !!d.qris?.() });
+          const notAi = (r) => !r.needsAi && r.kind !== 'fallback' && !['question', 'reask', 'completion'].includes(r.kind);
+          if (x.consumed) {
+            agentX = x;
+            p = { ...p, replies: [...p.replies.filter((r) => r.kind === 'opening'), ...x.replies], attention: null, referensi: x.referensi || p.referensi };
+          } else {
+            p = { ...p, replies: [...p.replies.filter(notAi), ...(x.append ? x.replies : [])] };
+          }
+          if (meta.complaint) applyAiMeta(d, conv, msg, { complaint: meta.complaint }, now); // keluhan dari jawaban AI tetap dicatat
+          aiPre = null; // jawaban AI soal jadwal tidak dikirim
+        } catch (e) {
+          console.error('[agen-crm] formulir dari AI dilewati:', e?.name || 'galat'); // jawaban AI tetap dikirim biasa
+        }
+      }
+    }
+  }
   // Admin memegang chat dan customer menyatakan mau booking: bot tetap diam, admin diberi tanda + tombol formulir.
   if (!alreadyReplied && conv.mode === 'admin' && !msg.fromPhone && agentCfg(S).enabled && !formRunning(conv)
     && bookingIntent(msg.kind === 'text' ? msg.text : msg.caption, agentCfg(S).bookingTriggers)) {
@@ -428,7 +458,8 @@ export async function processIncoming(msg, d) {
   for (const r0 of p.replies) {
     let r = r0, ai = null;
     if (r0.needsAi) {
-      const x = await resolveAi(d, S, conv, msg, message, key, now);
+      const x = aiPre || await resolveAi(d, S, conv, msg, message, key, now);
+      aiPre = null;
       if (x.attention) {
         attention = { reason: x.attention };
         setAttention(d, conv, x.attention, now);

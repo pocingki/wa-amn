@@ -11,10 +11,13 @@ const val = (v, n) => { const c = clean(v, n); return c && !EMPTY.test(c) ? c : 
 
 const TAG_LINE = /^[ \t>*_-]*\[(KELUHAN|DARURAT)\][ \t:]*(.*)$/gim;
 
-/** Pisahkan tanda dari teks AI. -> { text, complaint: {category,story,duration}|null, emergency: string|null } */
+// Niat booking (Agen CRM): AI menulis [BOOKING], di baris sendiri atau di akhir kalimat.
+const BOOKING_TAG = /[ \t>*_-]*\[BOOKING\][ \t]*/gi;
+
+/** Pisahkan tanda dari teks AI. -> { text, complaint: {category,story,duration}|null, emergency: string|null, booking: boolean } */
 export function extractTags(raw) {
-  let complaint = null, emergency = null;
-  const text = String(raw ?? '').replace(TAG_LINE, (_, kind, rest) => {
+  let complaint = null, emergency = null, booking = false;
+  const text = String(raw ?? '').replace(BOOKING_TAG, () => { booking = true; return ''; }).replace(TAG_LINE, (_, kind, rest) => {
     if (kind.toUpperCase() === 'DARURAT') emergency = clean(rest, 200) || 'Tanda bahaya terdeteksi';
     else {
       const c = { category: '', story: '', duration: '' };
@@ -29,8 +32,8 @@ export function extractTags(raw) {
       if (c.category || c.story || c.duration) complaint = c;
     }
     return '';
-  }).replace(/\n{3,}/g, '\n\n').trim();
-  return { text, complaint, emergency };
+  }).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return { text, complaint, emergency, booking };
 }
 
 /** Gabungkan keluhan baru ke yang lama: nilai kosong tidak menghapus nilai yang ada. -> objek baru atau null bila tidak berubah. */
@@ -72,6 +75,13 @@ export function profileText({ complaint, status, inForm } = {}) {
   if (inForm) lines.push('Customer sedang mengisi data booking.');
   return lines.join('\n');
 }
+
+// Aturan keras saat Agen CRM menyala: jadwal hanya lewat formulir booking + admin, AI cukup menandai niatnya.
+export const BOOKING_RULES = [
+  'Kamu TIDAK BOLEH mengatur, menawarkan, menyarankan, atau menyetujui tanggal, jam, slot, atau jadwal terapi, dan jangan menanyakan kapan customer ingin datang. Jadwal hanya diatur lewat formulir booking lalu dikonfirmasi admin.',
+  'Bila customer menunjukkan niat datang, booking, daftar, terapi, mencoba layanan, atau menanyakan jadwal/slot yang tersedia: tulis satu kalimat singkat bahwa formulir booking akan dikirim, lalu tambahkan SATU baris di paling akhir jawaban dengan format persis: [BOOKING]. Baris ini tidak terlihat oleh customer. Aturan ini lebih utama daripada menanyakan keluhan.',
+  'Pertanyaan umum seperti jam buka klinik, lokasi, harga, atau penjelasan layanan bukan niat booking: jawab biasa tanpa [BOOKING].',
+];
 
 // Aturan keras tambahan untuk AI (ditambahkan ke hardRules).
 export const COMPLAINT_RULES = [

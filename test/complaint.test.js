@@ -12,7 +12,7 @@ test('extractTags: baris tanda dibuang dari teks; kategori/cerita/lama terbaca; 
   const d = extractTags('Mohon segera ke IGD terdekat ya Kak.\n[DARURAT] nyeri dada menjalar');
   assert.equal(d.text, 'Mohon segera ke IGD terdekat ya Kak.');
   assert.equal(d.emergency, 'nyeri dada menjalar');
-  assert.deepEqual(extractTags('Halo Kak'), { text: 'Halo Kak', complaint: null, emergency: null });
+  assert.deepEqual(extractTags('Halo Kak'), { text: 'Halo Kak', complaint: null, emergency: null, booking: false });
   assert.equal(extractTags('[KELUHAN] kategori: - | cerita: - | lama: -').complaint, null);
 });
 
@@ -42,4 +42,15 @@ test('prompt: aturan keluhan kontekstual + format tanda; profil keluhan tercatat
   assert.match(p1, /Keluhan customer belum diketahui/);
   const p2 = profileText({ complaint: { category: 'Nyeri leher' } });
   assert.match(p2, /Jangan menanyakannya lagi/);
+});
+
+test('extractTags: [BOOKING] dikenali di baris sendiri atau di akhir kalimat, dan dibuang dari teks', async () => {
+  for (const raw of ['Baik Kak, formulir kami kirim.\n[BOOKING]', 'Baik Kak, formulir kami kirim. [BOOKING]', 'Baik Kak, formulir kami kirim.\n- [booking]']) {
+    const r = extractTags(raw);
+    assert.equal(r.booking, true, raw);
+    assert.equal(r.text, 'Baik Kak, formulir kami kirim.', raw);
+  }
+  assert.equal(extractTags('Klinik buka jam 8.').booking, false);
+  const both = extractTags('Siap Kak.\n[KELUHAN] kategori: Nyeri punggung | cerita: - | lama: 2 minggu\n[BOOKING]');
+  assert.equal(both.booking, true); assert.equal(both.complaint.category, 'Nyeri punggung'); assert.equal(both.text, 'Siap Kak.');
 });

@@ -5,7 +5,7 @@
 //         bentuk msg = { text, caption?, kind, ts }. Belum diuji dengan penyedia AI nyata (tes hanya MOCK).
 // ASUMSI: `knowledge` boleh berupa fungsi buildContext atau objek modul { buildContext } dari src/ai-knowledge.js.
 
-import { COMPLAINT_RULES, extractTags } from './complaint.js';
+import { BOOKING_RULES, COMPLAINT_RULES, extractTags } from './complaint.js';
 
 const DEFAULT_PERSONA = 'Kamu adalah asisten WhatsApp sebuah bisnis. Bersikaplah ramah, sopan, dan membantu.';
 const DEFAULT_MAX_REPLY = 600;
@@ -34,11 +34,13 @@ export function hardRules(maxReplyChars) {
   ];
 }
 
-export function buildSystemPrompt({ persona, rules, maxReplyChars, contextText, profile }) {
+export function buildSystemPrompt({ persona, rules, maxReplyChars, contextText, profile, booking = false }) {
   const parts = [(persona || '').trim() || DEFAULT_PERSONA];
   const userRules = (rules || '').trim();
   if (userRules) parts.push(`Aturan tambahan dari pemilik bisnis:\n${userRules}`);
-  parts.push(`ATURAN KERAS (tidak boleh dilanggar):\n${hardRules(maxReplyChars).map((r) => `- ${r}`).join('\n')}`);
+  // Agen CRM menyala: jadwal hanya lewat formulir booking; AI menandai niat booking dengan [BOOKING].
+  const hard = booking ? [...BOOKING_RULES, ...hardRules(maxReplyChars)] : hardRules(maxReplyChars);
+  parts.push(`ATURAN KERAS (tidak boleh dilanggar):\n${hard.map((r) => `- ${r}`).join('\n')}`);
   const prof = (profile || '').trim();
   if (prof) parts.push(`PROFIL CUSTOMER (dari CRM, tanpa data pribadi):
 ${prof}`);
@@ -195,7 +197,7 @@ export function createAiReply({ chat, quota, knowledge, getSettings, getKey, now
     try {
       const entries = Array.isArray(S.knowledge) ? S.knowledge : [];
       const ctx = buildContext ? await buildContext(entries, query, { maxChars: CONTEXT_MAX_CHARS }) : { text: '' };
-      const system = buildSystemPrompt({ persona: ai.persona, rules: ai.rules, maxReplyChars, contextText: ctx?.text, profile });
+      const system = buildSystemPrompt({ persona: ai.persona, rules: ai.rules, maxReplyChars, contextText: ctx?.text, profile, booking: !!S.crmAgent?.enabled });
       const res = await chat({
         provider: ai.provider, apiKey, baseUrl: ai.baseUrl, model: ai.model,
         system, messages,
@@ -206,7 +208,8 @@ export function createAiReply({ chat, quota, knowledge, getSettings, getKey, now
         timeoutMs: ai.timeoutMs,
       });
       const tags = extractTags(res?.text);
-      const text = truncateNeat(tags.text, maxReplyChars);
+      // Hanya [BOOKING] tanpa kalimat: tetap sah, pipeline menggantinya dengan formulir booking.
+      const text = truncateNeat(tags.text, maxReplyChars) || (tags.booking ? 'Baik Kak, formulir booking kami kirimkan ya.' : '');
       if (!text) {
         await refund();
         safeLog({ ok: false, kind: 'empty', ms: now() - t0 });
@@ -215,7 +218,8 @@ export function createAiReply({ chat, quota, knowledge, getSettings, getKey, now
       const usage = { inputTokens: res?.usage?.inputTokens ?? null, outputTokens: res?.usage?.outputTokens ?? null };
       try { await quota.commit(key, { inputTokens: toTok(usage.inputTokens), outputTokens: toTok(usage.outputTokens) }); } catch { /* kuota tetap reserved; jangan gagalkan balasan */ }
       safeLog({ ok: true, ms: now() - t0, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens });
-      const meta = tags.complaint || tags.emergency ? { complaint: tags.complaint, emergency: tags.emergency } : null;
+      const meta = tags.complaint || tags.emergency || tags.booking
+        ? { complaint: tags.complaint, emergency: tags.emergency, ...(tags.booking ? { booking: true } : {}) } : null;
       return { ok: true, text, usage, ...(meta ? { meta } : {}) };
     } catch (e) {
       await refund();

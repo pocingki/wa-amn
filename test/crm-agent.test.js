@@ -193,3 +193,40 @@ test('Pengaturan: patch Agen CRM valid dan menolak jeda tidak masuk akal', async
   assert.equal(buildSettingsPatch({ ...base, crmAgentForm: '1', crmTerms: 'x'.repeat(701) }, {}).errors[0].field, 'crmTerms');
   assert.equal('crmAgent' in buildSettingsPatch(base, {}).patch, false, 'form lain tidak menyentuh agen');
 });
+
+// ---- AI menandai niat booking ([BOOKING]) -> formulir, bukan jawaban AI soal jadwal ----
+function mkAi(aiText, { status = 'Warm Leads', agent = true } = {}) {
+  const t = mk(NEW);
+  t.leads[0].status = status;
+  const calls = [];
+  t.d.settings = { get: () => ({ ...S, ai: { enabled: true }, crmAgent: { ...S.crmAgent, enabled: agent } }) };
+  t.d.ai = { reply: async (x) => (calls.push(x), { ok: true, text: aiText.replace(/\[BOOKING\]/g, '').trim() || 'ok', meta: /\[BOOKING\]/.test(aiText) ? { booking: true } : undefined }) };
+  return { ...t, calls };
+}
+
+test('AI menandai [BOOKING]: formulir + info DP terkirim, jawaban AI soal jadwal tidak dikirim', async () => {
+  const t = mkAi('Bisa Kak, besok jam 10 kami siapkan ya.\n[BOOKING]');
+  const r = await processIncoming(M('besok jam 10 bisa kak?'), t.d);
+  assert.equal(t.calls.length, 1, 'AI dipanggil sekali');
+  assert.ok(t.sent.some((x) => /Nama:/.test(x)), 'formulir terkirim');
+  assert.ok(t.sent.some((x) => /BRI : 112101000674567/.test(x)), 'info DP terkirim bersama formulir');
+  assert.equal(t.sent.some((x) => /jam 10 kami siapkan/.test(x)), false, 'jawaban AI yang mengatur jadwal tidak dikirim');
+  assert.equal(r.conv.form.stage, 'collecting');
+  assert.equal(r.conv.mode, 'bot');
+});
+
+test('AI tanpa [BOOKING]: jawaban AI dikirim biasa, tidak ada formulir, AI tidak dipanggil dua kali', async () => {
+  const t = mkAi('Klinik buka setiap hari pukul 08.00-20.00 Kak.');
+  const r = await processIncoming(M('klinik buka jam berapa?'), t.d);
+  assert.equal(t.calls.length, 1);
+  assert.ok(t.sent.some((x) => /08.00-20.00/.test(x)));
+  assert.equal(t.sent.some((x) => /Nama:/.test(x)), false);
+  assert.equal(r.conv.form, undefined);
+});
+
+test('Agen CRM mati: [BOOKING] diabaikan, jawaban AI dikirim', async () => {
+  const t = mkAi('Silakan Kak, formulir akan kami kirim.\n[BOOKING]', { agent: false });
+  await processIncoming(M('saya tertarik kak'), t.d);
+  assert.ok(t.sent.some((x) => /formulir akan kami kirim/.test(x)));
+  assert.equal(t.sent.some((x) => /Nama:/.test(x)), false);
+});
