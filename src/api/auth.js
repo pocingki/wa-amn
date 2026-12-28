@@ -13,6 +13,25 @@ export async function handle(req, res, url, ctx) {
     return ok({ user: ctx.user.name, role: ctx.user.role, csrfToken: ctx.csrfToken ?? null });
   }
 
+  // Ganti password sendiri (semua peran). Sandi lama diperiksa lewat login() supaya ikut batas percobaan dan
+  // audit login gagal. Mengganti hash membuat semua sesi lama tidak berlaku (sidik jari sesi), jadi sesi ini
+  // diganti dengan sesi baru; perangkat lain harus masuk ulang.
+  if (p === '/api/me/password' && m === 'POST') {
+    const b = await ctx.readBody(req);
+    const current = typeof b.currentPassword === 'string' ? b.currentPassword : '';
+    const next = typeof b.newPassword === 'string' ? b.newPassword : '';
+    if (!current || !next) return fail(400, 'Isi password lama dan password baru');
+    const r = await A.login(ctx.ip, ctx.user.name, current, 'ganti-sandi');
+    if (r.status === 429) return fail(429, 'Terlalu banyak percobaan. Coba lagi beberapa saat lagi.');
+    if (!r.ok) return fail(400, 'Password lama salah');
+    if (next === current) return fail(400, 'Password baru harus berbeda dari password lama');
+    await A.setPassword(ctx.user.name, next); // menegakkan kebijakan password (minimal 8 karakter, bukan sandi umum)
+    const { token, csrf } = A.createSession(r.user, ctx.ip);
+    res.setHeader('Set-Cookie', A.sessionCookies(req, token, csrf));
+    ctx.audit('user.ganti_sandi', { name: ctx.user.name });
+    return ok({ ok: true, csrfToken: csrf });
+  }
+
   if (p === '/api/audit' && m === 'GET') {
     if (!ctx.requireRole('admin')) return true;
     const q = url.searchParams;

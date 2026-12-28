@@ -3,7 +3,7 @@ import './platform.js';
 import {
   $, api, esc, icon, getMe, ROLE_LABEL, csrfToken, onEvent, notify, debounce, toast, popMenu, waStatusView,
   loadSettings, getSettings, setBaseTitle, setUnreadTotal, getActiveChat, unlockAudio, soundOn, setSound,
-  notificationState, requestNotifications, rememberPage, savedPage, isAdminRole,
+  notificationState, requestNotifications, rememberPage, savedPage, isAdminRole, modal, field, send, setCsrfToken, INP,
 } from './lib.js';
 
 const ROUTES = {
@@ -218,6 +218,7 @@ function setupAccount() {
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
     }
   });
+  $('#btn-passwd').onclick = () => { open(false); changePassword(); };
   $('#btn-signout').onclick = async () => {
     try { await fetch('/logout', { method: 'POST', headers: { 'X-CSRF-Token': csrfToken() } }); } catch { /* tetap ke halaman login */ }
     location.href = '/login';
@@ -274,3 +275,21 @@ window.addEventListener('brand-changed', refreshBrandAssets);
 loadSettings().then(applyBrand).catch(() => {});
 refreshStatus();
 go();
+
+// Ganti password sendiri. Server mengganti sesi ini dengan sesi baru (token CSRF baru); perangkat lain keluar.
+function changePassword() {
+  const pw = (name, label, auto, hint = '') => field(label, `<input name="${name}" type="password" class="${INP}" autocomplete="${auto}" required maxlength="200">`, hint);
+  modal('Ganti password', [
+    pw('currentPassword', 'Password lama', 'current-password'),
+    pw('newPassword', 'Password baru', 'new-password', 'Minimal 8 karakter. Hindari sandi umum seperti 12345678.'),
+    pw('confirmPassword', 'Ulangi password baru', 'new-password'),
+  ].join(''), async (form) => {
+    const f = new FormData(form);
+    const currentPassword = String(f.get('currentPassword') || '');
+    const newPassword = String(f.get('newPassword') || '');
+    if (newPassword !== String(f.get('confirmPassword') || '')) throw new Error('Ulangi password baru: isinya belum sama.');
+    const r = await send('/api/me/password', { currentPassword, newPassword });
+    if (r?.csrfToken) setCsrfToken(r.csrfToken);
+    toast('Password diganti. Perangkat lain perlu masuk ulang.');
+  }, 'Ganti password');
+}
