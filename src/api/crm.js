@@ -24,7 +24,7 @@ const PERIODS = ['day', 'week', 'month', 'year'];
 const MAX_NOTES = 200;
 const REFERENSI_MAX = 50; // panjang maksimal referensi (juga dikirim sebagai platform ke Acesio)
 const KEYWORD_MAX = 100; // panjang maksimal keyword yang dikirim ke Acesio
-const SUB_ROUTE = /^\/api\/leads\/([\w-]+)(?:\/(notes|followup|transaction-done|send-to-acesio|block|unblock)(?:\/([\w-]+))?)?$/;
+const SUB_ROUTE = /^\/api\/leads\/([\w-]+)(?:\/(notes|followup|transaction-done|send-to-acesio|confirm-dp|block|unblock)(?:\/([\w-]+))?)?$/;
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -614,21 +614,51 @@ export const syncDeps = () => ({
   enabled: () => !!getAcesioLink().key,
 });
 
-/** Lead yang masuk antrean pengajuan: Hot Leads tahap Won yang belum tercatat terkirim. */
+/** Percakapan lead yang bookingnya sudah disetujui S&K tapi DP belum dikonfirmasi admin (null bila tidak ada). */
+function awaitingDpConv(l) {
+  if (!l?.phone || l.hotStage === 'Won' || l.hotStage === 'Lost' || l.blocked) return null;
+  const conv = C.get(String(l.phone));
+  return conv && bookingState(conv) === 'agreed' ? conv : null;
+}
+/** Referensi yang sudah dijawab customer di formulir/chat (dipakai bila lead belum punya). */
+const convReferensi = (conv) => String(conv?.form?.values?.reference || conv?.data?.referensi || '').trim().slice(0, REFERENSI_MAX);
+
+/**
+ * Antrean pengajuan ke Acesio:
+ *  - stage 'dp'  : customer sudah setuju S&K, menunggu admin mengecek transfer DP. "DP masuk, ajukan" = Won + diajukan.
+ *  - stage 'won' : Hot Leads tahap Won yang belum tercatat terkirim (mis. gagal/data kurang).
+ */
 function acesioQueue() {
   const today = dayKey(Date.now(), getTz());
-  const items = store.all().filter((l) => acesioReadiness(l).eligible && l.acesioStatus !== 'sent').map((l) => {
+  const items = [];
+  for (const l of store.all()) {
+    const won = acesioReadiness(l).eligible && l.acesioStatus !== 'sent';
+    const conv = won ? null : awaitingDpConv(l);
+    if (!won && !conv) continue;
     const v = listItem(l, today);
-    return {
-      id: v.id, name: v.name || '', phone: v.phone || '', referensi: v.referensi || '', keyword: v.keyword || '', platform: v.platform || '',
+    const refHint = v.referensi ? '' : convReferensi(conv);
+    const missing = v.acesioReadiness.missing.filter((k) => !(k === 'referensi' && refHint));
+    const bd = { ...(v.data || {}), ...(conv?.form?.values || {}) };
+    items.push({
+      id: v.id, name: v.name || '', phone: v.phone || '', referensi: v.referensi || refHint, keyword: v.keyword || '', platform: v.platform || '',
+      stage: won ? 'won' : 'dp',
+      booking: { services: String(bd.booking_services || ''), day: String(bd.booking_day || ''), time: String(bd.booking_time || '') },
+      termsAt: conv?.form?.terms?.at || v.termsAccepted?.at || null,
       acesioStatus: v.acesioStatus || null, acesioLastError: v.acesioLastError || null, acesioLastAttemptAt: v.acesioLastAttemptAt || null,
-      ready: v.acesioReadiness.ready, missing: v.acesioReadiness.missing.map((k) => MISSING_SHORT[k] || k),
-    };
-  }).sort((x, y) => Number(y.ready) - Number(x.ready) || String(x.name).localeCompare(String(y.name)));
+      ready: missing.length === 0 && (won ? v.acesioReadiness.ready : true),
+      missingKeys: missing, missing: missing.map((k) => MISSING_SHORT[k] || k),
+    });
+  }
+  // Menunggu cek DP paling atas (perlu tindakan admin), lalu yang siap diajukan.
+  items.sort((x, y) => Number(y.stage === 'dp') - Number(x.stage === 'dp') || Number(y.ready) - Number(x.ready) || String(x.name).localeCompare(String(y.name)));
   const link = getAcesioLink();
   return {
     items, configured: !!link.key,
-    counts: { total: items.length, ready: items.filter((i) => i.ready).length, incomplete: items.filter((i) => !i.ready).length, failed: items.filter((i) => i.acesioStatus === 'failed').length },
+    counts: {
+      total: items.length, awaitingDp: items.filter((i) => i.stage === 'dp').length,
+      ready: items.filter((i) => i.stage === 'won' && i.ready).length, incomplete: items.filter((i) => !i.ready).length,
+      failed: items.filter((i) => i.acesioStatus === 'failed').length,
+    },
   };
 }
 
@@ -740,7 +770,8 @@ export async function handle(req, res, url, ctx) {
     if (p === '/api/leads/acesio/submit-all') {
       if (m !== 'POST') return notAllowed();
       if (!getAcesioLink().key) return fail(503, 'Integrasi Acesio belum dikonfigurasi: isi alamat dan kunci Acesio di Pengaturan (tab Integrasi).');
-      const todo = acesioQueue().items.filter((i) => i.ready).slice(0, SUBMIT_ALL_MAX);
+      // Hanya yang sudah Won: konfirmasi DP selalu per customer (admin mengecek transfer masing-masing).
+      const todo = acesioQueue().items.filter((i) => i.stage === 'won' && i.ready).slice(0, SUBMIT_ALL_MAX);
       const results = [];
       for (const it of todo) { // berurutan: tidak membebani Acesio, dan galat satu lead tidak menghentikan yang lain
         const cur = store.all().find((l) => l.id === it.id);
@@ -976,6 +1007,24 @@ export async function handle(req, res, url, ctx) {
       const lead = store.update(id, patch);
       ctx.audit('lead.transaction-done', { id });
       return send(200, { lead: detailView(lead) });
+    }
+
+    // ----- DP sudah masuk: konfirmasi (Won) + ajukan ke Acesio dalam satu langkah, dari antrean CRM -----
+    if (sub === 'confirm-dp') {
+      if (m !== 'POST') return notAllowed();
+      const b = await readJSON(); // { referensi?: string } bila referensi belum ada
+      if (!b) return true;
+      if (!getAcesioLink().key) return fail(503, 'Integrasi Acesio belum dikonfigurasi: isi alamat dan kunci Acesio di Pengaturan (tab Integrasi).');
+      if (!awaitingDpConv(cur)) return fail(409, 'Customer ini tidak sedang menunggu konfirmasi DP (belum setuju S&K, atau sudah dikonfirmasi).');
+      const ref = (typeof b.referensi === 'string' ? b.referensi.trim().slice(0, REFERENSI_MAX) : '') || convReferensi(awaitingDpConv(cur));
+      if (ref && !String(cur.referensi || '').trim()) store.update(id, { referensi: ref });
+      const miss = acesioReadiness(store.all().find((l) => l.id === id)).missing;
+      if (miss.length) return fail(400, `Lengkapi dulu: ${miss.map((k) => MISSING_SHORT[k] || k).join(', ')}.`);
+      const r = await finishBooking(cur.phone, { outcome: 'paid' }, ctx);
+      if (r.status !== 200) return send(r.status, r.body);
+      ctx.audit('lead.confirm_dp', { id, acesio: r.body.acesio });
+      const after = store.all().find((l) => l.id === id);
+      return send(200, { ok: true, acesio: r.body.acesio, lead: after ? detailView(after) : null, queue: acesioQueue() });
     }
 
     // ----- kirim ke acesio -----

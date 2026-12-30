@@ -55,7 +55,7 @@ test('antrean: hanya Hot+Won yang belum terkirim; menandai data kurang; belum di
   const q = (await call('GET', '/api/leads/acesio/queue')).json;
   assert.equal(q.configured, false);
   assert.deepEqual(q.items.map((i) => i.name), ['Ayu Siap', 'Budi Kurang']);
-  assert.deepEqual(q.counts, { total: 2, ready: 1, incomplete: 1, failed: 0 });
+  assert.deepEqual(q.counts, { total: 2, awaitingDp: 0, ready: 1, incomplete: 1, failed: 0 }); // Eka (Hot, belum Won, belum setuju S&K) tidak masuk
   assert.deepEqual(q.items[1].missing, ['Referensi']);
   assert.equal((await call('POST', '/api/leads/acesio/queue')).status, 405);
   const all = await call('POST', '/api/leads/acesio/submit-all');

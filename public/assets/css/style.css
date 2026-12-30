@@ -413,6 +413,7 @@ a.b-file:hover { background: rgba(0,0,0,.1); }
 .acs-list { list-style: none; margin: 0; padding: 0; max-height: 20rem; overflow-y: auto; }
 .acs-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 24px; border-top: 1px solid #f3f4f6; }
 .acs-row:first-child { border-top: 0; }
+.acs-row--dp { background: #fffbeb; }
 .acs-empty { margin: 0; padding: 24px; font-size: 14px; color: #6b7280; }
 .acs-who { min-width: 0; flex: 1 1 14rem; }
 .acs-name { margin: 0; font-weight: 500; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

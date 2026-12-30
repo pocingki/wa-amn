@@ -254,3 +254,45 @@ test('daftar layanan: Acesio mati -> salinan terakhir dipakai; alamat lain / tid
   assert.equal(await fetchServices({ fetchImpl: fetchDown }), null, 'Acesio tidak dikonfigurasi');
   link.setLink(good);
 });
+
+test('Antrean: setuju S&K -> muncul "menunggu cek DP" dengan data booking; DP masuk, ajukan -> Won + diajukan; referensi bisa diisi di antrean', async () => {
+  const C = await import('../src/conversations.js');
+  settings.update({ crmAgent: { enabled: true, autoSubmit: true } });
+  posted.length = 0;
+  const terms = { version: 2, text: '1. DP hangus', summary: 'Nama: Salsa', at: Date.now() - 60_000, via: 'tombol', bookingId: 'bk-dp' };
+  const l = lead({ name: 'Salsa', referensi: '', hotStage: 'Follow Up', termsAccepted: terms });
+  const c = C.getOrCreate(l.phone, l.phone + '@s.whatsapp.net', 'Salsa').conv;
+  c.mode = 'admin'; c.form = { stage: 'done', bookingId: 'bk-dp', terms, values: {} }; C.save(c);
+
+  let q = (await call('GET', '/api/leads/acesio/queue')).json;
+  let it = q.items.find((x) => x.id === l.id);
+  assert.ok(it, 'muncul di antrean');
+  assert.equal(it.stage, 'dp');
+  assert.equal(it.booking.day, '2099-01-02');
+  assert.equal(it.booking.services, 'Fisioterapi');
+  assert.deepEqual(it.missingKeys, ['referensi']);
+  assert.ok(q.counts.awaitingDp >= 1);
+  assert.equal(q.items.filter((x) => x.stage === 'dp').every((x) => q.items.indexOf(x) < q.items.findIndex((y) => y.stage === 'won') || q.items.findIndex((y) => y.stage === 'won') < 0), true, 'menunggu DP di atas');
+
+  // tanpa referensi ditolak; Ajukan semua tidak menyentuh yang belum dikonfirmasi DP
+  assert.equal((await call('POST', `/api/leads/${l.id}/confirm-dp`, {})).status, 400);
+  await call('POST', '/api/leads/acesio/submit-all', {});
+  assert.equal(posted.some((p) => p.wa_lead_id === l.id), false, 'ajukan semua tidak mengirim yang belum konfirmasi DP');
+
+  const r = await call('POST', `/api/leads/${l.id}/confirm-dp`, { referensi: 'Instagram' });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.acesio, 'sent');
+  const cur = store.all().find((x) => x.id === l.id);
+  assert.equal(cur.hotStage, 'Won');
+  assert.equal(cur.referensi, 'Instagram');
+  assert.equal(cur.bookingOutcome.outcome, 'paid');
+  const sent = posted.find((p) => p.wa_lead_id === l.id);
+  assert.ok(sent, 'diajukan ke Acesio');
+  assert.equal(sent.platform, 'Instagram');
+  assert.equal(sent.data.booking_id, 'bk-dp');
+  assert.equal(c.form, null); assert.equal(c.mode, 'bot');
+  q = (await call('GET', '/api/leads/acesio/queue')).json;
+  assert.equal(q.items.some((x) => x.id === l.id), false, 'hilang dari antrean setelah terkirim');
+  // sudah dikonfirmasi: tidak bisa dikonfirmasi dua kali
+  assert.equal((await call('POST', `/api/leads/${l.id}/confirm-dp`, {})).status, 409);
+});

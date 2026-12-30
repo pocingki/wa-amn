@@ -1,6 +1,6 @@
 // CRM: dashboard analytics (dari /api/leads/stats) + tabel lead (filter, sort, paginasi di server).
 // Hanya memakai ekspor lib.js yang ada. Tanpa Font Awesome dan tanpa atribut inline handler (CSP).
-import { $, api, send, esc, field, INP, BTN, BTN_DARK, BTN_LIGHT, modal, toast } from '../lib.js';
+import { $, api, send, esc, field, INP, BTN, BTN_DARK, BTN_LIGHT, modal, toast, confirmDialog } from '../lib.js';
 
 const PERIOD = { day: 'Hari Ini', week: '7 Hari Terakhir', month: 'Bulan Ini', year: 'Tahun Ini' };
 const ST = { 'Cold Leads': 'bg-blue-50 text-blue-700', 'Warm Leads': 'bg-amber-50 text-amber-700', 'Hot Leads': 'bg-red-50 text-red-700', Patient: 'bg-emerald-50 text-emerald-700', Inactive: 'bg-gray-100 text-gray-600' };
@@ -92,6 +92,13 @@ export async function mount(el) {
   if (!alive) return;
 
   el.innerHTML = `<div class="space-y-8">
+  <section id="acs-queue" class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden" aria-labelledby="acs-q-h">
+    <div class="acs-head">
+      <div><h3 id="acs-q-h" class="font-bold text-lg text-gray-900">Pengajuan ke Acesio</h3><p class="text-sm text-gray-500">Customer yang sudah mengisi formulir dan setuju S&amp;K muncul di sini. Cek transfer DP di rekening, lalu tekan <b>DP masuk, ajukan</b>: tahap otomatis menjadi Won dan data dikirim ke Acesio.</p></div>
+      <button type="button" id="acs-all" class="${BTN} bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" disabled>Ajukan semua</button>
+    </div>
+    <div id="acs-body" aria-live="polite"><p class="acs-empty">Memuat…</p></div>
+  </section>
   <section class="card space-y-4" aria-label="KPI bulanan">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div><h2 class="text-lg font-bold">KPI Bulanan</h2><p class="text-xs text-gray-500">Aktual vs target (target diatur di Pengaturan &gt; Notifikasi &amp; data). Hijau = tercapai, merah = belum, abu-abu = tanpa target / belum ada data.</p></div>
@@ -120,14 +127,6 @@ export async function mount(el) {
       ${chartBox('Funnel Konversi Status Lead', 'c-funnel', 'Progres lead dari pesan pertama hingga closing (Menunggu data...)')}
       ${chartBox('Sumber Leads', 'c-source', 'Berdasarkan pencocokan kata kunci (Menunggu data...)')}
     </div>
-  </section>
-
-  <section id="acs-queue" class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden" aria-labelledby="acs-q-h">
-    <div class="acs-head">
-      <div><h3 id="acs-q-h" class="font-bold text-lg text-gray-900">Pengajuan ke Acesio</h3><p class="text-sm text-gray-500">Hot Leads tahap Won yang belum diajukan. Ajukan satu per satu atau semua yang datanya lengkap sekaligus.</p></div>
-      <button type="button" id="acs-all" class="${BTN} bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" disabled>Ajukan semua</button>
-    </div>
-    <div id="acs-body" aria-live="polite"><p class="acs-empty">Memuat…</p></div>
   </section>
 
   <section class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden" aria-label="Daftar lead">
@@ -456,7 +455,7 @@ function nameCell(l) {
     l.assignee && pill('PJ: ' + l.assignee, 'bg-sky-100 text-sky-800', 'Penanggung jawab lead ini'),
     l.complaint?.category && pill('Keluhan: ' + l.complaint.category, 'bg-violet-100 text-violet-800', [l.complaint.story, l.complaint.duration && 'Lama: ' + l.complaint.duration].filter(Boolean).join(' | ')),
     l.complaintEmergency && pill('Tanda bahaya', 'bg-red-600 text-white', l.complaintEmergency.reason),
-    l.termsAccepted && l.hotStage !== 'Won' && l.hotStage !== 'Lost' && pill('S&K disetujui', 'bg-emerald-100 text-emerald-800', 'Menunggu DP: ' + fmtDT(l.termsAccepted.at)),
+    l.termsAccepted && l.hotStage !== 'Won' && l.hotStage !== 'Lost' && pill('Menunggu cek DP', 'bg-amber-100 text-amber-800', 'S&K disetujui ' + fmtDT(l.termsAccepted.at) + '. Cek transfer DP lalu ajukan di bagian Pengajuan ke Acesio (atas halaman).'),
     candidate(l) && pill(l.acesioDecision === 'accepted' ? 'Sudah dijadwalkan' : 'Calon Customer', l.acesioDecision === 'accepted' ? 'bg-emerald-600 text-white' : 'bg-teal-100 text-teal-800', l.acesioDecision === 'accepted' ? 'Jadwal terapi sudah dibuat di Acesio' : 'Sudah bayar DP, menunggu jadwal terapi dari Acesio'),
     !l.phone && pill('Nomor belum terbaca', 'bg-gray-200 text-gray-700', 'Lead hanya punya LID/BSUID: nomor WhatsApp belum diketahui'),
   ].filter(Boolean).join(' ');
@@ -584,9 +583,11 @@ function paintAcsQueue() {
   allBtn.textContent = counts.ready ? `Ajukan semua (${counts.ready})` : 'Ajukan semua';
   const note = error ? `<p class="acs-note text-red-700" role="alert">${esc(error)}</p>`
     : !configured ? '<p class="acs-note text-amber-800" role="status">Sambungan Acesio belum diisi. Isi alamat dan kunci di <a class="underline font-medium" href="#/pengaturan">Pengaturan, tab Integrasi</a>.</p>'
-      : counts.incomplete ? `<p class="acs-note text-gray-600">${counts.incomplete} lead belum bisa diajukan karena datanya kurang. "Ajukan semua" hanya mengirim yang lengkap.</p>` : '';
+      : counts.awaitingDp ? `<p class="acs-note text-amber-800" role="status"><b>${counts.awaitingDp} customer menunggu cek DP.</b> Pastikan transfer DP sudah masuk ke rekening sebelum menekan "DP masuk, ajukan".</p>`
+        : counts.incomplete ? `<p class="acs-note text-gray-600">${counts.incomplete} lead belum bisa diajukan karena datanya kurang. "Ajukan semua" hanya mengirim yang lengkap.</p>` : '';
   if (!items.length) { body.innerHTML = `${note}<p class="acs-empty">Tidak ada lead yang menunggu pengajuan.</p>`; return; }
   body.innerHTML = `${note}<ul class="acs-list">${items.map((i) => {
+    if (i.stage === 'dp') return dpRow(i, configured);
     const badge = i.ready
       ? (i.acesioStatus === 'failed' ? `<span class="text-xs font-medium text-red-700">Gagal diajukan${i.acesioLastError ? ': ' + esc(i.acesioLastError) : ''}</span>` : '<span class="text-xs font-medium text-emerald-700">Siap diajukan</span>')
       : `<span class="text-xs font-medium text-amber-700">Data kurang: ${esc(i.missing.join(', '))}</span>`;
@@ -600,11 +601,31 @@ function paintAcsQueue() {
   }).join('')}</ul>`;
 }
 
-async function acsSubmit(url, okMsg) {
+// Baris "menunggu cek DP": data booking dari formulir + referensi bisa diisi langsung + satu tombol konfirmasi & ajukan.
+function dpRow(i, configured) {
+  const b = i.booking || {};
+  const when = [b.day && fmtDay(b.day), b.time].filter(Boolean).join(' · ');
+  const needRef = (i.missingKeys || []).includes('referensi');
+  const otherMissing = (i.missing || []).filter((m) => m !== 'Referensi');
+  return `<li class="acs-row acs-row--dp">
+      <div class="acs-who"><p class="acs-name">${esc(i.name || 'Tanpa nama')}</p>
+      <p class="acs-meta">${esc(fmtPhone(i.phone))}${i.referensi ? ' &middot; ' + esc(i.referensi) : ''}</p>
+      <p class="acs-meta">${esc(b.services || 'Layanan belum diisi')}${when ? ' &middot; ' + esc(when) : ''}</p>
+      <span class="text-xs font-medium text-amber-700">Menunggu cek DP${i.termsAt ? ' &middot; S&amp;K disetujui ' + esc(fmtDT(i.termsAt)) : ''}</span>
+      ${otherMissing.length ? `<span class="block text-xs font-medium text-red-700">Data kurang: ${esc(otherMissing.join(', '))} (klik Lihat)</span>` : ''}
+      ${needRef ? `<label class="block text-xs font-medium text-gray-700 mt-1">Referensi (dari mana tahu kami) <input data-acs-ref="${esc(i.id)}" maxlength="50" class="${INP} mt-0.5 !py-1" placeholder="mis. Instagram, teman, Google"></label>` : ''}
+      </div>
+      <div class="acs-act">
+        <button type="button" data-acs-open="${esc(i.id)}" class="${BTN} bg-white border border-gray-300 text-gray-700 hover:bg-gray-50">Lihat</button>
+        <button type="button" data-acs-dp="${esc(i.id)}" class="${BTN} bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" ${configured && !acsBusy && !otherMissing.length ? '' : 'disabled'}>DP masuk, ajukan</button>
+      </div></li>`;
+}
+
+async function acsSubmit(url, okMsg, payload = {}) {
   if (acsBusy) return;
   acsBusy = true; paintAcsQueue();
   try {
-    const res = await send(url, {});
+    const res = await send(url, payload);
     if (res.queue) acsQ = res.queue;
     toast(okMsg(res), res.failed > 0);
   } catch (e) { toast(e.message, true); }
@@ -620,7 +641,20 @@ function bindAcsQueue() {
       ? `${r.sent + r.replayed} berhasil, ${r.failed} gagal. Yang gagal tetap ada di daftar.`
       : `${r.sent + r.replayed} lead diajukan ke Acesio${r.replayed ? ` (${r.replayed} sudah ada di Acesio)` : ''}.`));
   };
-  $('#acs-body').onclick = (e) => {
+  $('#acs-body').onclick = async (e) => {
+    const dp = e.target.closest('[data-acs-dp]');
+    if (dp) {
+      const id = dp.dataset.acsDp;
+      const it = acsQ?.items.find((x) => x.id === id);
+      const refEl = $(`[data-acs-ref="${CSS.escape(id)}"]`);
+      const referensi = refEl ? refEl.value.trim() : '';
+      if (refEl && !referensi) { toast('Isi Referensi dulu (dari mana customer tahu kami).', true); refEl.focus(); return; }
+      if (!(await confirmDialog('DP sudah masuk?', `Pastikan transfer DP dari ${it?.name || 'customer ini'} sudah masuk ke rekening. Setelah dikonfirmasi, tahap menjadi Won dan data diajukan ke Acesio untuk dijadwalkan.`, { okText: 'Ya, DP sudah masuk' }))) return;
+      acsSubmit(`/api/leads/${encodeURIComponent(id)}/confirm-dp`, (r) => (r.acesio === 'failed'
+        ? `${it?.name || 'Lead'}: DP dikonfirmasi (Won), tapi pengajuan ke Acesio gagal. Dicoba ulang otomatis, atau tekan Coba lagi.`
+        : `${it?.name || 'Lead'}: DP dikonfirmasi dan diajukan ke Acesio.`), referensi ? { referensi } : {});
+      return;
+    }
     const one = e.target.closest('[data-acs-one]');
     if (one) {
       const it = acsQ?.items.find((x) => x.id === one.dataset.acsOne);
