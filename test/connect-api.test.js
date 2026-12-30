@@ -187,9 +187,41 @@ test('konfirmasi jadwal (kind scheduleConfirm): teks dari Pengaturan; di luar 24
   assert.equal(closed.status, 409, JSON.stringify(closed.json));
   assert.equal(closed.json.code, 'WINDOW_CLOSED');
   assert.equal(closed.json.last_customer_at, null);
+  assert.equal(closed.json.admin_reminded, true);
+  const cv = await admin.get('/api/conversations/' + phone);
+  assert.equal(cv.json.needsAttention, true, 'admin diingatkan lewat Perlu perhatian');
+  assert.match(cv.json.attentionReason, /Konfirmasi jadwal Kamis, 24 Desember 2026 pukul 10:00 belum terkirim/);
+  assert.equal(cv.json.messages.at(-1).by, 'system');
   assert.equal((await v1(token, 'POST', '/api/v1/messages', { ...body, kind: 'lain' })).status, 400);
   const plain = await v1(token, 'POST', '/api/v1/messages', { phone: '6281200000041', text: 'tanpa kind' });
   assert.equal(plain.json.via, 'text', 'tanpa kind tetap pesan biasa');
+});
+
+test('konfirmasi jadwal di luar 24 jam: template bila diatur; pengingat admin bisa dimatikan', async () => {
+  const { token } = await newKey(['messages:send']);
+  const body = (phone) => ({ phone, name: 'Tono', kind: 'scheduleConfirm', vars: { nama: 'Tono', tanggal: '2026-12-24', jam: '09:00', layanan: 'Fisioterapi' } });
+  assert.equal((await admin.put('/api/settings', { crmAgent: { scheduleTemplateName: 'Salah Nama' } })).status, 400);
+  assert.equal((await admin.put('/api/settings', { crmAgent: { scheduleTemplateName: 'pengingat_jadwal', scheduleTemplateLanguage: 'id' } })).status, 200);
+  const t = await v1(token, 'POST', '/api/v1/messages', body('6281200000050'));
+  assert.equal(t.status, 200, JSON.stringify(t.json));
+  assert.equal(t.json.via, 'template');
+  const cv = await admin.get('/api/conversations/6281200000050');
+  assert.equal(cv.json.needsAttention, false);
+  assert.match(cv.json.messages.at(-1).text, /Halo Kak Tono/);
+  assert.equal((await admin.put('/api/settings', { crmAgent: { scheduleTemplateName: '', scheduleRemindAdmin: false } })).status, 200);
+  const off = await v1(token, 'POST', '/api/v1/messages', body('6281200000051'));
+  assert.deepEqual([off.status, off.json.admin_reminded], [409, false]);
+  assert.equal((await admin.get('/api/conversations/6281200000051')).status, 404, 'tanpa pengingat: chat tidak dibuat');
+  await admin.put('/api/settings', { crmAgent: { scheduleRemindAdmin: true } });
+});
+
+test('isian ramah admin [Nama] <-> {nama} dan variabel template', async () => {
+  const mv = await import('../public/assets/js/msg-vars.js');
+  assert.equal(mv.toFriendly('Halo {nama}, {tanggal} {jam} {link}'), 'Halo [Nama], [Tanggal] [Jam] {link}');
+  assert.equal(mv.fromFriendly('Halo [nama], [ Tanggal ] [Jam] [Catatan]'), 'Halo {nama}, {tanggal} {jam} [Catatan]');
+  assert.equal(mv.previewFriendly('Halo [Nama] di [Klinik]', mv.SCHEDULE_VARS, { klinik: 'Acesio' }), 'Halo Budi di Acesio');
+  const { scheduleTemplateParams } = await import('../src/api/v1.js');
+  assert.deepEqual(scheduleTemplateParams({ nama: 'Tono', tanggal: '2026-12-24', jam: '09:00' }, {}), { 1: 'Tono', 2: 'terapi', 3: 'Kamis, 24 Desember 2026', 4: '09:00' });
 });
 
 test('konfirmasi jadwal: isi pesan diisi dari vars; tanggal ditulis lengkap; baris {link} lama dibuang', async () => {

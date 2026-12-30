@@ -40,6 +40,11 @@ export const AGENT_DEFAULTS = {
   agreedMessage: AGREED_DEFAULT,
   // Dikirim saat admin Acesio membuat jadwal untuk Calon Customer (hanya dalam 24 jam sejak pesan terakhir customer).
   scheduleMessage: SCHEDULE_DEFAULT,
+  // Konfirmasi tidak bisa dikirim karena customer > 24 jam tidak chat: tandai chat "Perlu perhatian" untuk admin,
+  // dan (bila nama template diisi) coba kirim lewat template Watzap: {{1}} nama, {{2}} layanan, {{3}} tanggal, {{4}} jam.
+  scheduleRemindAdmin: true,
+  scheduleTemplateName: '',
+  scheduleTemplateLanguage: 'id',
   // Penilaian lewat chat (di akhir percakapan booking, 30 menit setelah chat sepi): satu nilai 1-5, lalu kritik/saran.
   ratingQuestion: FEEDBACK_DEFAULTS.ratingQuestion,
   commentQuestion: FEEDBACK_DEFAULTS.commentQuestion,

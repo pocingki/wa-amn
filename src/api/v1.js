@@ -13,8 +13,9 @@ import * as visits from '../patient-visits.js';
 import { agentCfg } from '../crm-agent.js';
 import { partsOf, sendExtraParts, numberedText, rememberChoice } from '../bubbles.js';
 
-// Jenis pesan bawaan yang teksnya diatur di Pengaturan WA-AMN (bukan dikirim aplikasi). Hanya pesan biasa dalam
-// jendela 24 jam (gratis); di luar itu ditolak 409 WINDOW_CLOSED, TIDAK memakai template berbayar.
+// Jenis pesan bawaan yang teksnya diatur di Pengaturan WA-AMN (bukan dikirim aplikasi). Pesan biasa dalam jendela
+// 24 jam (gratis). Di luar itu: template Watzap bila diatur (Agen CRM), selain itu 409 WINDOW_CLOSED dan chat ditandai
+// "Perlu perhatian" supaya admin menghubungi customer (bila pengingat admin aktif).
 const APP_KINDS = ['scheduleConfirm'];
 const WINDOW_MS = 23.5 * 3600_000;
 const lastCustomerAt = (conv) => {
@@ -147,10 +148,8 @@ async function sendMessage(ctx, b) {
   const jid = conv?.jid || `${phone}@s.whatsapp.net`;
   const dry = process.env.CONNECT_DRY_RUN === '1';
   const last = lastCustomerAt(conv);
-  if (kind && (!last || Date.now() - last > WINDOW_MS)) {
-    connect.refundMessageQuota(ctx.app.id);
-    return { status: 409, body: { error: 'Customer belum chat dalam 24 jam terakhir: pesan gratis tidak bisa dikirim. Hubungi customer secara manual.', code: 'WINDOW_CLOSED', last_customer_at: last ? new Date(last).toISOString() : null } };
-  }
+  const closedCtx = { phone, jid, conv, text, vars, S: S0, name: String(b.name ?? '').trim().slice(0, 100), last, dry };
+  if (kind && (!last || Date.now() - last > WINDOW_MS)) return scheduleWindowClosed(ctx, closedCtx);
   let via = 'text';
   let stored = text;
   let waId;
@@ -160,6 +159,7 @@ async function sendMessage(ctx, b) {
       const wa = ctx.sendText ? null : await import('../whatsapp.js');
       ({ waId, via, stored } = await deliver({ jid, text, send: ctx.sendText || wa.sendText }));
     } catch (e) {
+      if (e?.code === 'WINDOW_CLOSED' && kind) return scheduleWindowClosed(ctx, closedCtx);
       if (e?.code === 'WINDOW_CLOSED') {
         connect.refundMessageQuota(ctx.app.id);
         return err(409, 'WINDOW_CLOSED', 'Jendela 24 jam WhatsApp sudah tertutup. Hubungi customer secara manual.');
@@ -189,6 +189,60 @@ async function sendMessage(ctx, b) {
   emit('message:new', { phone, by: 'bot', type: 'text' });
   ctx.audit('v1.message.kirim', { phone, app: ctx.app.app, via, dryRun: dry || undefined });
   return okRes({ ok: true, waId: waId || null, conversation: phone, dryRun: dry, via });
+}
+
+/** Variabel template konfirmasi jadwal: {{1}} nama, {{2}} layanan, {{3}} tanggal, {{4}} jam (Meta menolak nilai kosong). */
+export function scheduleTemplateParams(vars, S) {
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(vars.tanggal || '') ? LONG_DAY(vars.tanggal) : vars.tanggal;
+  const v = [vars.nama, vars.layanan || 'terapi', t, vars.jam].map((x) => String(x ?? '').trim() || '-');
+  return Object.fromEntries(v.map((x, i) => [String(i + 1), x]));
+}
+
+/**
+ * Konfirmasi jadwal tidak bisa dikirim sebagai pesan biasa (customer > 24 jam tidak chat).
+ * 1) Template Watzap bila namanya diisi di Agen CRM -> terkirim (200, via 'template').
+ * 2) Selain itu / template gagal -> 409 WINDOW_CLOSED; bila pengingat admin aktif, chat ditandai "Perlu perhatian".
+ */
+async function scheduleWindowClosed(ctx, { phone, jid, conv, text, vars, S, name, last, dry }) {
+  const A = agentCfg(S);
+  if (A.scheduleTemplateName) {
+    try {
+      let waId;
+      if (dry) waId = `dry-${randomUUID().slice(0, 8)}`;
+      else {
+        const send = ctx.sendTemplate || (await import('../whatsapp.js')).sendTemplate;
+        waId = (await send(jid, A.scheduleTemplateName, A.scheduleTemplateLanguage || 'id', scheduleTemplateParams(vars, S)))?.waId;
+      }
+      if (!conv) conv = C.getOrCreate(phone, jid, name).conv;
+      const m = C.addMessage(conv, 'bot', text, Date.now());
+      Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: 'schedule_confirm', template: A.scheduleTemplateName, sender: `app:${ctx.app.name}` });
+      C.save(conv);
+      emit('message:new', { phone, by: 'bot', type: 'text' });
+      ctx.audit('v1.message.kirim', { phone, app: ctx.app.app, via: 'template', dryRun: dry || undefined });
+      return okRes({ ok: true, waId: waId || null, conversation: phone, dryRun: dry, via: 'template' });
+    } catch (e) {
+      ctx.audit('v1.message.template_gagal', { phone, kode: e?.code || e?.kind || 'ERR' });
+    }
+  }
+  connect.refundMessageQuota(ctx.app.id);
+  let reminded = false;
+  if (A.scheduleRemindAdmin !== false) {
+    if (!conv) conv = C.getOrCreate(phone, jid, name).conv;
+    const when = [vars.tanggal && (/^\d{4}-\d{2}-\d{2}$/.test(vars.tanggal) ? LONG_DAY(vars.tanggal) : vars.tanggal), vars.jam && `pukul ${vars.jam}`].filter(Boolean).join(' ');
+    const reason = `Konfirmasi jadwal${when ? ' ' + when : ''} belum terkirim: customer sudah lebih dari 24 jam tidak chat. Hubungi customer.`;
+    C.addMessage(conv, 'system', reason, Date.now());
+    conv.needsAttention = true; conv.attentionReason = reason; conv.attentionAt = Date.now();
+    C.save(conv);
+    emit('conversation:attention', { phone, reason });
+    reminded = true;
+  }
+  return {
+    status: 409,
+    body: {
+      error: reminded ? 'Customer belum chat dalam 24 jam terakhir: konfirmasi tidak terkirim. Chat sudah ditandai "Perlu perhatian" di WA-AMN.' : 'Customer belum chat dalam 24 jam terakhir: pesan gratis tidak bisa dikirim. Hubungi customer secara manual.',
+      code: 'WINDOW_CLOSED', last_customer_at: last ? new Date(last).toISOString() : null, admin_reminded: reminded,
+    },
+  };
 }
 
 /**

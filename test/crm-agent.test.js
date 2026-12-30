@@ -181,10 +181,11 @@ test('Acesio tidak terjangkau: formulir lengkap dipakai (bukan galat)', async ()
 test('Pengaturan: patch Agen CRM valid dan menolak jeda tidak masuk akal', async () => {
   const { buildSettingsPatch } = await import('../public/assets/js/pages/pengaturan.js');
   const base = { brandName: 'A', botName: 'B', adminName: 'C', retentionDays: '0', botDurationMinutes: '0', adminAutoReturnMinutes: '0', staleMinutes: '10', fallbackCooldownMinutes: '30', sendRateLimitPerMinute: '20', attentionMinutes: '30' };
-  const ok = buildSettingsPatch({ ...base, crmAgentForm: '1', crmEnabled: 'on', crmAskBooking: '', crmAutoSubmit: '', crmTriggers: 'mau terapi\n booking ,\n\nreservasi', crmAgreed: 'Makasih, admin cek DP', crmFormIntro: 'Isi ya', crmTerms: '1. DP hangus bila batal', crmDpMessage: 'Bayar {nominal}', crmSchedule: 'Jadwal {tanggal}', crmRateQ: 'Nilai?', crmRateC: 'Kritik?', crmRateT: 'Makasih', crmDpAmount: 'Rp 100.000', crmBank: 'BCA 1' }, {});
+  const ok = buildSettingsPatch({ ...base, crmAgentForm: '1', crmEnabled: 'on', crmAskBooking: '', crmAutoSubmit: '', crmTriggers: 'mau terapi\n booking ,\n\nreservasi', crmAgreed: 'Makasih, admin cek DP', crmFormIntro: 'Isi ya', crmTerms: '1. DP hangus bila batal', crmDpMessage: 'Bayar {nominal}', crmSchedule: 'Jadwal [Tanggal] {tanggal}', crmSchedRemind: 'on', crmSchedTpl: 'Pengingat_Jadwal', crmSchedLang: 'id', crmRateQ: 'Nilai?', crmRateC: 'Kritik?', crmRateT: 'Makasih', crmDpAmount: 'Rp 100.000', crmBank: 'BCA 1' }, {});
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(ok.patch.crmAgent, {
-    enabled: true, askBooking: false, autoSubmit: false, formIntro: 'Isi ya', termsText: '1. DP hangus bila batal', dpMessage: 'Bayar {nominal}', agreedMessage: 'Makasih, admin cek DP', scheduleMessage: 'Jadwal {tanggal}',
+    enabled: true, askBooking: false, autoSubmit: false, formIntro: 'Isi ya', termsText: '1. DP hangus bila batal', dpMessage: 'Bayar {nominal}', agreedMessage: 'Makasih, admin cek DP', scheduleMessage: 'Jadwal {tanggal} {tanggal}',
+    scheduleRemindAdmin: true, scheduleTemplateName: 'pengingat_jadwal', scheduleTemplateLanguage: 'id',
     ratingQuestion: 'Nilai?', commentQuestion: 'Kritik?', thanksMessage: 'Makasih', dpAmount: 'Rp 100.000', bankAccounts: 'BCA 1', bookingTriggers: ['mau terapi', 'booking', 'reservasi'],
   });
   const bad = buildSettingsPatch({ ...base, crmAgentForm: '1', crmTerms: '' }, {});

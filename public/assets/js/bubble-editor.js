@@ -2,6 +2,7 @@
 // Bubble 1 = kotak teks template yang sudah ada (data-src); editor ini menambah pilihan (tombol/daftar) untuk bubble 1,
 // bubble tambahan (tambah, hapus, urutkan), dan pratinjau seperti WhatsApp. Batas sama dengan src/bubbles.js.
 import { esc, icon, chatHTML, INP, BTN_LIGHT } from './lib.js';
+import { fromFriendly } from './msg-vars.js';
 
 export const LIMITS = { extra: 5, text: 1000, buttons: 3, buttonTitle: 20, rows: 10, rowTitle: 24, listButton: 20 };
 // Pilihan bawaan sistem yang terkunci (tampil di pratinjau, tidak bisa diubah).
@@ -88,7 +89,7 @@ function editorHTML(key, st, { locked, dis, label }) {
   </div>`;
 }
 
-const sample = (t) => String(t || '').replace(/\{(\w+)\}/g, (m, k) => SAMPLE[k.toLowerCase()] ?? m);
+const sample = (t) => String(fromFriendly(t || '')).replace(/\{(\w+)\}/g, (m, k) => SAMPLE[k.toLowerCase()] ?? m);
 const shownOf = (c) => (c.type === 'buttons' ? { buttons: c.options.filter((o) => o.trim()) }
   : c.type === 'list' ? { list: c.options.filter((o) => o.trim()), listButton: c.button.trim() || 'Lihat pilihan' } : {});
 

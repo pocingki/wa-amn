@@ -8,6 +8,7 @@ import {
   loadSettings, getSettings, saveSettings, onSettingsChange,
 } from '../lib.js';
 import { mountBubbleEditors, readBubbleEditors, bubbleEditorProblems } from '../bubble-editor.js';
+import { SCHEDULE_VARS, toFriendly, fromFriendly, previewFriendly } from '../msg-vars.js';
 
 let stopPoll = null, stopUsage = null, off = null, offEv = null, canEdit = true, root, brandInfo = null;
 // 'pesan' = isi halaman Pesan lama (pesan bot + basis pengetahuan AI), kini tab di sini.
@@ -86,7 +87,8 @@ export function buildSettingsPatch(v, cur = {}) {
     else if (terms.length > TERMS_MAX) errors.push({ field: 'crmTerms', msg: `Teks S&K maksimal ${TERMS_MAX} karakter (sekarang ${terms.length}).` });
     p.crmAgent = {
       enabled: v.crmEnabled === 'on', askBooking: v.crmAskBooking === 'on', autoSubmit: v.crmAutoSubmit === 'on',
-      formIntro: clip('crmFormIntro', 1000), termsText: terms, dpMessage: clip('crmDpMessage', 1000), agreedMessage: clip('crmAgreed', 1000), scheduleMessage: clip('crmSchedule', 1000),
+      formIntro: clip('crmFormIntro', 1000), termsText: terms, dpMessage: clip('crmDpMessage', 1000), agreedMessage: clip('crmAgreed', 1000), scheduleMessage: fromFriendly(clip('crmSchedule', 1000)),
+      scheduleRemindAdmin: v.crmSchedRemind === 'on', scheduleTemplateName: clip('crmSchedTpl', 512).toLowerCase(), scheduleTemplateLanguage: clip('crmSchedLang', 6) || 'id',
       ratingQuestion: clip('crmRateQ', 500), commentQuestion: clip('crmRateC', 500), thanksMessage: clip('crmRateT', 500),
       dpAmount: clip('crmDpAmount', 60), bankAccounts: clip('crmBank', 600),
       bookingTriggers: String(v.crmTriggers ?? '').split(/[\n,]/).map((t) => t.trim()).filter(Boolean),
@@ -414,6 +416,26 @@ function mountPesan() {
 }
 
 // Penghitung karakter + pratinjau pesan S&K (contoh ringkasan booking).
+// Editor konfirmasi jadwal: tombol sisip isian [Nama] dkk. + contoh pesan.
+function bindSchedule() {
+  const ta = document.getElementById('crm-sched');
+  const out = document.getElementById('crm-sched-preview');
+  if (!ta || !out) return;
+  const S = getSettings();
+  const draw = () => { out.textContent = previewFriendly(ta.value, SCHEDULE_VARS, { klinik: S.brandName || 'Klinik' }).trim() || '(pesan masih kosong)'; };
+  for (const b of document.querySelectorAll('[data-sched-var]')) {
+    b.onclick = () => {
+      const label = SCHEDULE_VARS.find(([k]) => k === b.dataset.schedVar)[1];
+      const tok = `[${label}]`, s = ta.selectionStart ?? ta.value.length, e = ta.selectionEnd ?? s;
+      ta.setRangeText(tok, s, e, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.focus();
+    };
+  }
+  ta.addEventListener('input', draw);
+  draw();
+}
+
 function bindTerms() {
   const ta = document.getElementById('crm-terms');
   const out = document.getElementById('crm-terms-preview');
@@ -450,7 +472,7 @@ function bindTabs() {
 function render() {
   const S = getSettings(), N = S.notify || {};
   const A = { ...AI_DEFAULTS, ...(S.ai && typeof S.ai === 'object' ? S.ai : {}) };
-  const A_CRM = { enabled: false, askBooking: true, autoSubmit: true, formIntro: '', dpMessage: '', agreedMessage: '', termsText: '', termsVersion: 0, termsUpdatedAt: 0, bookingTriggers: [], scheduleMessage: '', ratingQuestion: '', commentQuestion: '', thanksMessage: '', dpAmount: '', bankAccounts: '', ...(S.crmAgent && typeof S.crmAgent === 'object' ? S.crmAgent : {}) };
+  const A_CRM = { enabled: false, askBooking: true, autoSubmit: true, formIntro: '', dpMessage: '', agreedMessage: '', termsText: '', termsVersion: 0, termsUpdatedAt: 0, bookingTriggers: [], scheduleMessage: '', scheduleRemindAdmin: true, scheduleTemplateName: '', scheduleTemplateLanguage: 'id', ratingQuestion: '', commentQuestion: '', thanksMessage: '', dpAmount: '', bankAccounts: '', ...(S.crmAgent && typeof S.crmAgent === 'object' ? S.crmAgent : {}) };
   const dis = canEdit ? '' : 'disabled';
   const KT = S.kpiTargets || {};
   const phoneFmt = PHONE_FORMATS.includes(S.phoneFormat) ? S.phoneFormat : 'digits';
@@ -573,9 +595,25 @@ function render() {
         ${field('Pesan setelah setuju S&amp;K', `<textarea name="crmAgreed" rows="3" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.agreedMessage)}</textarea>`, 'Dikirim setelah customer menekan Saya Setuju, lalu chat diserahkan ke admin. {nama} = nama customer.')}
       </fieldset>
       <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Konfirmasi jadwal</legend>
-        <p class="text-xs text-gray-600">Dikirim otomatis saat admin Acesio membuat jadwal untuk Calon Customer. Hanya dikirim dalam 24 jam sejak pesan terakhir customer (gratis, tanpa template). Lewat dari itu tidak dikirim, dan Acesio meminta admin menghubungi customer manual. Nama terapis tidak disebut.</p>
-        ${field('Isi pesan konfirmasi', `<textarea name="crmSchedule" rows="5" class="${INP}" maxlength="1000" ${dis}>${esc(A_CRM.scheduleMessage)}</textarea>`, '{nama} {tanggal} {jam} {layanan} {klinik}')}
+        <p class="text-xs text-gray-600">Dikirim otomatis saat admin Acesio membuat jadwal untuk Calon Customer. Dalam 24 jam sejak pesan terakhir customer dikirim sebagai pesan biasa (gratis). Nama terapis tidak disebut.</p>
+        <div class="space-y-2">
+          <label for="crm-sched" class="block text-sm font-medium text-gray-700">Isi pesan konfirmasi</label>
+          ${canEdit ? `<div class="flex flex-wrap gap-2 items-center" role="group" aria-label="Sisipkan isian otomatis"><span class="text-xs text-gray-600">Sisipkan isian otomatis:</span>${SCHEDULE_VARS.map(([k, l]) => `<button type="button" class="chip" data-sched-var="${k}">+ ${l}</button>`).join('')}</div>` : ''}
+          <textarea name="crmSchedule" id="crm-sched" rows="5" class="${INP}" maxlength="1000" ${dis}>${esc(toFriendly(A_CRM.scheduleMessage))}</textarea>
+          <p class="text-xs text-gray-600">Tulis pesannya seperti biasa. Bagian seperti <b>[Nama]</b>, <b>[Tanggal]</b>, <b>[Jam]</b>, <b>[Layanan]</b>, dan <b>[Klinik]</b> otomatis diganti data customer saat dikirim. Klik tombol di atas untuk menyisipkannya di posisi kursor.</p>
+          <div><p class="text-xs font-medium text-gray-700 mb-1">Contoh pesan yang diterima customer</p><div id="crm-sched-preview" class="text-sm whitespace-pre-line bg-gray-50 border border-gray-200 rounded p-3 text-gray-800"></div></div>
+        </div>
         <div data-bkey="schedule" data-src="crmSchedule" data-label="Pesan konfirmasi jadwal"></div>
+        <div class="space-y-3 border-t border-gray-100 pt-4">
+          <p class="text-sm font-medium text-gray-800">Bila customer sudah lebih dari 24 jam tidak chat</p>
+          <p class="text-xs text-gray-600">WhatsApp tidak mengizinkan pesan biasa ke customer yang lebih dari 24 jam tidak chat.</p>
+          <label class="flex gap-2 items-start text-sm"><input type="checkbox" name="crmSchedRemind" class="mt-1" ${A_CRM.scheduleRemindAdmin !== false ? 'checked' : ''} ${dis}><span><b>Ingatkan admin</b>: chat customer ditandai <b>Perlu perhatian</b> di Percakapan Masuk, supaya admin menghubungi customer.</span></label>
+          <div class="grid sm:grid-cols-2 gap-4">
+            ${field('Kirim lewat template (opsional)', `<input name="crmSchedTpl" maxlength="512" autocomplete="off" class="${INP}" placeholder="pengingat_jadwal" value="${esc(A_CRM.scheduleTemplateName || '')}" ${dis}>`, 'Nama template yang sudah disetujui Meta di Watzap. Bila diisi, konfirmasi tetap dikirim lewat template. Kosongkan bila belum ada.')}
+            ${field('Kode bahasa template', `<input name="crmSchedLang" maxlength="6" autocomplete="off" class="${INP} !w-28" value="${esc(A_CRM.scheduleTemplateLanguage || 'id')}" ${dis}>`, 'Biasanya <b>id</b>.')}
+          </div>
+          <p class="text-xs text-gray-600">Urutan isian di template Watzap: {{1}} = Nama, {{2}} = Layanan, {{3}} = Tanggal, {{4}} = Jam. Isi teks template diatur di Watzap, bukan di sini.</p>
+        </div>
       </fieldset>
       <fieldset class="space-y-4 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Penilaian di akhir percakapan</legend>
         <p class="text-xs text-gray-600">Setelah admin menekan <b>Selesaikan percakapan</b> &rarr; <b>Sudah bayar DP</b>, bot menunggu chat sepi <b>30 menit</b>, lalu mengirim pertanyaan nilai dengan daftar <b>Beri nilai</b> (1 sampai 5). Setelah customer memilih, bot menanyakan kritik &amp; saran (boleh dilewati). Sekali per booking, hanya dalam 24 jam sejak pesan terakhir customer (gratis). Hasilnya masuk ke menu Kritik &amp; Saran di Acesio setelah jadwalnya dibuat. Nilai rendah tidak dialihkan ke admin.</p>
@@ -599,6 +637,7 @@ function render() {
   mountBubbleEditors($('#s-form'), S.bubbles || {}, { dis });
   bindTabs();
   bindTerms();
+  bindSchedule();
   bindBrand();
   bindAi();
   bindAiVision();

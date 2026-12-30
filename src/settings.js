@@ -288,7 +288,17 @@ function cleanAgent(p, base, load = false) {
   const x = p && typeof p === 'object' ? p : {};
   const o = { ...b };
   if ('enabled' in x) o.enabled = !!x.enabled;
-  for (const k of ['askBooking', 'autoSubmit']) if (k in x) o[k] = !!x[k];
+  for (const k of ['askBooking', 'autoSubmit', 'scheduleRemindAdmin']) if (k in x) o[k] = !!x[k];
+  if ('scheduleTemplateName' in x) {
+    const t = String(x.scheduleTemplateName ?? '').trim().toLowerCase();
+    if (t && !/^[a-z0-9_]{1,512}$/.test(t)) { if (!load) throw err('VALIDATION', 'Nama template konfirmasi jadwal hanya boleh huruf kecil, angka, dan garis bawah (contoh: pengingat_jadwal).'); }
+    else o.scheduleTemplateName = t;
+  }
+  if ('scheduleTemplateLanguage' in x) {
+    const l = String(x.scheduleTemplateLanguage ?? '').trim();
+    if (/^[a-z]{2,3}(_[A-Z]{2})?$/.test(l)) o.scheduleTemplateLanguage = l;
+    else if (!load) throw err('VALIDATION', 'Kode bahasa template konfirmasi jadwal tidak valid (contoh: id).');
+  }
   for (const k of ['formIntro', 'dpMessage', 'agreedMessage', 'scheduleMessage']) if (k in x) o[k] = str(x[k], 1000) || AGENT_DEFAULTS[k];
   for (const k of ['ratingQuestion', 'commentQuestion', 'thanksMessage']) if (k in x) o[k] = str(x[k], 500) || AGENT_DEFAULTS[k];
   if (load) {
