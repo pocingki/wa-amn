@@ -2,6 +2,7 @@
 // Integrasi (Acesio, Booking Live), Notifikasi & data (Telegram, retensi).
 import { checkBase, normalizeHex, paletteFrom, DEFAULT_PALETTE } from '../brand-color.js';
 import * as booking from './integrasi.js';
+import * as pesan from './pesan.js';
 import {
   $, api, send, esc, icon, field, INP, BTN_DARK, BTN_LIGHT, toast, poll, onEvent, confirmDialog, getMe, isAdminRole, waStatusView,
   loadSettings, getSettings, saveSettings, onSettingsChange,
@@ -9,7 +10,8 @@ import {
 import { mountBubbleEditors, readBubbleEditors, bubbleEditorProblems } from '../bubble-editor.js';
 
 let stopPoll = null, stopUsage = null, off = null, offEv = null, canEdit = true, root, brandInfo = null;
-const TAB_LIST = [['umum', 'Umum'], ['whatsapp', 'WhatsApp'], ['ai', 'AI'], ['agen', 'Agen CRM'], ['integrasi', 'Integrasi'], ['notif', 'Notifikasi & data']];
+// 'pesan' = isi halaman Pesan lama (pesan bot + basis pengetahuan AI), kini tab di sini.
+const TAB_LIST = [['umum', 'Umum'], ['pesan', 'Pesan bot'], ['whatsapp', 'WhatsApp'], ['ai', 'AI'], ['agen', 'Agen CRM'], ['integrasi', 'Integrasi'], ['notif', 'Notifikasi & data']];
 const TAB_KEY = 'amn-pengaturan-tab';
 const SAVE_TABS = ['umum', 'whatsapp', 'notif', 'agen']; // tab yang memakai tombol Simpan pengaturan
 let tab = 'umum';
@@ -289,7 +291,7 @@ export async function mount(el) {
   stopUsage = poll(loadUsage, 60000); // muat ulang ringan tiap menit (hanya saat tab terlihat)
 }
 
-export function unmount() { booking.unmount(); stopPoll?.(); stopUsage?.(); off?.(); offEv?.(); stopPoll = stopUsage = off = offEv = null; }
+export function unmount() { booking.unmount(); pesan.unmount(); stopPoll?.(); stopUsage?.(); off?.(); offEv?.(); stopPoll = stopUsage = off = offEv = null; }
 
 /** Warna utama: pemilih warna + kode hex + pratinjau palet (rumus sama dengan server). */
 function colorField(S, dis) {
@@ -399,6 +401,16 @@ function pickTab(k) {
   const save = $('#s-save');
   if (save) save.hidden = !SAVE_TABS.includes(tab);
   if (tab === 'integrasi') booking.mount($('#booking-box')).catch((e) => toast(e.message, true));
+  if (tab === 'pesan') mountPesan();
+}
+
+// Tab Pesan bot: modul pesan.js (punya form sendiri) dipasang sekali per gambar ulang halaman, di luar #s-form.
+function mountPesan() {
+  const box = $('#pesan-box');
+  if (!box || box.dataset.mounted) return;
+  box.dataset.mounted = '1';
+  pesan.unmount();
+  pesan.mount(box).catch((e) => { box.dataset.mounted = ''; toast(e.message, true); });
 }
 
 // Penghitung karakter + pratinjau pesan S&K (contoh ringkasan booking).
@@ -469,7 +481,7 @@ function render() {
       </fieldset>
 
 
-      <p class="text-sm text-gray-600">Pesan pembuka, kata salam, pesan serah-terima, dan respons default ada di halaman <a href="#/pesan" class="underline font-medium">Pesan</a>.</p>
+      <p class="text-sm text-gray-600">Pesan pembuka, kata salam, pesan serah-terima, dan respons default ada di tab <b>Pesan bot</b>.</p>
 
 
       <fieldset class="space-y-3 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Format nomor telepon</legend>
@@ -580,6 +592,7 @@ function render() {
     </div>
   </form>
   <div data-panel="ai" hidden>${aiSectionHTML(A, dis)}${aiVisionHTML({ ...AI_VISION_DEFAULTS, ...(S.aiVision || {}) }, dis)}</div>
+  <div data-panel="pesan" hidden><div id="pesan-box"></div></div>
   ${canEdit ? `<div data-panel="integrasi" hidden>${acesioSectionHTML()}<div id="booking-box" class="mt-6"></div></div>` : ''}
   </div>`;
 

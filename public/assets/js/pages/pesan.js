@@ -121,7 +121,7 @@ function paintKnowledge() {
 function render() {
   const dis = canEdit ? '' : 'disabled';
   const full = knowledgeOf(S).length >= KNOWLEDGE_LIMITS.entries;
-  root.innerHTML = `<h1 class="sr-only">Pesan</h1><div class="space-y-8">
+  root.innerHTML = `<h2 class="sr-only">Pesan bot</h2><div class="space-y-8">
   ${canEdit ? '' : `<div class="attn-banner" role="note">${icon('info')}<span>Anda masuk sebagai Agen. Halaman ini hanya bisa dilihat; hanya Admin yang dapat mengubah pengaturan.</span></div>`}
 
   <section class="card space-y-5" aria-labelledby="h-msg">

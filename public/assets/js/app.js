@@ -7,14 +7,13 @@ import {
 } from './lib.js';
 
 const ROUTES = {
-  '/pesan': './pages/pesan.js',
   '/percakapan': './pages/percakapan.js',
   '/crm': './pages/crm.js',
   '/penilaian': './pages/penilaian.js',
   '/bot-tester': './pages/tester.js',
   '/pengaturan': './pages/pengaturan.js',
 };
-const TITLES = { '/pesan': 'Pesan', '/percakapan': 'Percakapan Masuk', '/crm': 'CRM', '/penilaian': 'Penilaian', '/bot-tester': 'Bot Tester', '/pengaturan': 'Pengaturan' };
+const TITLES = { '/percakapan': 'Percakapan Masuk', '/crm': 'CRM', '/penilaian': 'Penilaian', '/bot-tester': 'Bot Tester', '/pengaturan': 'Pengaturan' };
 let current = null;
 let navId = 0;
 let brand = 'Amnan';
@@ -41,6 +40,11 @@ async function go() {
   const raw = location.hash.slice(1).split('?')[0];
   if (raw === '' || raw === '/') {
     location.replace(savedPage() || '#/crm'); // hashchange memuat halaman yang sama dengan sebelum refresh
+    return;
+  }
+  if (raw === '/pesan') { // menu lama: Pesan kini tab "Pesan bot" di Pengaturan (tautan/bookmark lama tetap jalan)
+    try { sessionStorage.setItem('amn-pengaturan-tab', 'pesan'); } catch { /* abaikan */ }
+    location.replace('#/pengaturan');
     return;
   }
   if (raw === '/integrasi') { // menu lama: Integrasi kini tab di Pengaturan

@@ -49,7 +49,7 @@ test('agent: menu Integrasi tidak ada di DOM (bukan sekadar disembunyikan) dan #
     const { ctx, page } = await open(w, 'agen1', 'sandi-agen-12345');
     assert.equal(await page.locator('a[data-r="/integrasi"]').count(), 0, `lebar ${w}`);
     assert.equal(await page.locator('[data-admin-only]').count(), 0);
-    assert.deepEqual((await visibleNav(page)).sort(), ['/bot-tester', '/crm', '/pengaturan', '/percakapan', '/pesan']);
+    assert.deepEqual((await visibleNav(page)).sort(), ['/bot-tester', '/crm', '/pengaturan', '/percakapan']);
     await page.goto(srv.base + '/#/integrasi');
     await page.waitForFunction(() => location.hash === '#/crm');
     assert.equal(await page.locator('#view').getByText('Kunci API').count(), 0, 'isi halaman integrasi tidak dimuat');
