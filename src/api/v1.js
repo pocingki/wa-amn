@@ -199,6 +199,12 @@ export function scheduleTemplateParams(vars, S) {
   return Object.fromEntries(v.map((x, i) => [String(i + 1), x]));
 }
 
+/** Alasan tanda "Perlu perhatian" saat konfirmasi jadwal tidak terkirim karena lewat 24 jam (dipakai juga Bot Tester). */
+export function scheduleMissedReason(vars) {
+  const when = [vars.tanggal && (/^\d{4}-\d{2}-\d{2}$/.test(vars.tanggal) ? LONG_DAY(vars.tanggal) : vars.tanggal), vars.jam && `pukul ${vars.jam}`].filter(Boolean).join(' ');
+  return `Konfirmasi jadwal${when ? ' ' + when : ''} belum terkirim: customer sudah lebih dari 24 jam tidak chat. Hubungi customer.`;
+}
+
 /**
  * Konfirmasi jadwal tidak bisa dikirim sebagai pesan biasa (customer > 24 jam tidak chat).
  * 1) Template Watzap bila namanya diisi di Agen CRM -> terkirim (200, via 'template').
@@ -230,8 +236,7 @@ async function scheduleWindowClosed(ctx, { phone, jid, conv, text, vars, S, name
   let reminded = false;
   if (A.scheduleRemindAdmin !== false) {
     if (!conv) conv = C.getOrCreate(phone, jid, name).conv;
-    const when = [vars.tanggal && (/^\d{4}-\d{2}-\d{2}$/.test(vars.tanggal) ? LONG_DAY(vars.tanggal) : vars.tanggal), vars.jam && `pukul ${vars.jam}`].filter(Boolean).join(' ');
-    const reason = `Konfirmasi jadwal${when ? ' ' + when : ''} belum terkirim: customer sudah lebih dari 24 jam tidak chat. Hubungi customer.`;
+    const reason = scheduleMissedReason(vars);
     C.addMessage(conv, 'system', reason, Date.now());
     conv.needsAttention = true; conv.attentionReason = reason; conv.attentionAt = Date.now();
     // Data jadwal disimpan untuk tombol "Kirim pengingat jadwal" (menu titik tiga) di Percakapan Masuk.

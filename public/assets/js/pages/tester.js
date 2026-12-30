@@ -1,6 +1,7 @@
 // Bot Tester: banyak nomor uji, tampilan seperti WhatsApp + pratinjau kolom CRM untuk semua nomor uji.
 // Memakai mesin balasan dan logika Status Lead / Data Leads yang sama dengan WhatsApp asli.
 // Simulasi: gambar/suara/reaksi, gagal kirim, pesan basi, balasan admin dari HP, jam simulasi.
+import { parseJurnalText } from '../invoice.js';
 import { $, api, send, esc, icon, chatHTML, bindChatMedia, toast, fmtDate, confirmDialog, loadSettings, STATUS, BTN_LIGHT, INP } from '../lib.js';
 
 const ST = { 'Cold Leads': 'bg-blue-50 text-blue-700', 'Warm Leads': 'bg-amber-50 text-amber-800', 'Hot Leads': 'bg-red-50 text-red-700' };
@@ -10,6 +11,9 @@ const KEY = 'tester-phone';
 
 let S, phone = DEFAULT_PHONE, msgs = [], st = {}, stAt = 0, data = {}, numbers = [], leads = [], offset = 0, timer, chain = Promise.resolve(), gone = false;
 let attn = { on: false, reason: '' };
+let adminV = { windowOpen: false, schedules: [], pendingSchedule: null, templates: {} };
+const LONG = (ymd) => new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' }).format(new Date(`${ymd}T12:00:00+07:00`));
+const tplNote = (r) => (r?.via === 'template' && r.template ? ` lewat template "${r.template.name}" (isian: ${Object.entries(r.template.params || {}).map(([k, v]) => `${k}=${v}`).join(', ')})` : r?.via === 'text' ? ' sebagai pesan biasa' : '');
 let chips = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const store = (v) => { try { v === undefined ? (v = sessionStorage.getItem(KEY)) : sessionStorage.setItem(KEY, v); return v; } catch { return null; } };
@@ -109,12 +113,25 @@ export async function mount(el) {
             <div><label for="t-sc-time" class="block text-xs text-gray-600 mb-1">Jam</label><input id="t-sc-time" type="time" value="10:00" class="${INP} !w-28"></div>
             <button type="button" data-t="schedule" class="${BTN_LIGHT}">Simulasikan jadwal dibuat</button>
           </div>
-          <p class="text-xs text-gray-600">Seolah admin Acesio membuat jadwal untuk customer ini: pesan konfirmasi jadwal dikirim (tanpa penilaian). Penilaian sudah ditanyakan di akhir percakapan booking, bukan di sini. Tanggal kosong = besok. Tidak ada yang dikirim ke Acesio.</p>
+          <p class="text-xs text-gray-600">Seolah admin Acesio membuat jadwal untuk customer ini: pesan konfirmasi jadwal dikirim (tanpa penilaian). Tanggal kosong = besok. Tidak ada yang dikirim ke Acesio.</p>
+          <p class="text-xs text-gray-600"><b>Aturan 24 jam (sama dengan aslinya):</b> bila customer belum chat atau terakhir chat lebih dari 24 jam lalu (coba <b>+1 hari</b>), pesan biasa tidak bisa dikirim. Bila nama template diisi di Pengaturan &rarr; Agen CRM, template yang dipakai; bila tidak, chat ditandai <b>Perlu perhatian</b>.</p>
+        </div>
+        <div class="border-t border-gray-100 pt-3 space-y-2">
+          <div class="font-medium">Kirim pengingat jadwal (menu titik tiga di Percakapan Masuk)</div>
+          <div id="t-rem"></div>
+          <p class="text-xs text-gray-600">Hanya untuk jadwal yang ada di Acesio. Di tester, jadwal Acesio = jadwal yang dibuat lewat <b>Simulasikan jadwal dibuat</b> (hari ini atau setelahnya).</p>
+        </div>
+        <div class="border-t border-gray-100 pt-3 space-y-2">
+          <label for="t-inv" class="block font-medium">Kirim invoice (ke nomor uji ini)</label>
+          <textarea id="t-inv" rows="3" class="${INP}" placeholder="Tempel teks bagikan dari Jurnal: Halo ..., berikut faktur ... sebesar Rp ... https://..."></textarea>
+          <div class="flex flex-wrap items-center gap-2"><button type="button" data-t="invoice" class="${BTN_LIGHT}">Kirim invoice (simulasi)</button><span id="t-inv-st" class="text-xs text-gray-600"></span></div>
+          <p class="text-xs text-gray-600">Sama dengan tombol Kirim invoice di Percakapan Masuk: dalam 24 jam terkirim sebagai pesan biasa, di luar itu lewat template invoice. Tidak ada yang dikirim ke WhatsApp.</p>
         </div>
         <div class="border-t border-gray-100 pt-3 space-y-2">
           <label for="t-pr" class="block font-medium">Balasan admin dari HP</label>
           <div class="flex flex-wrap gap-2"><input id="t-pr" class="${INP} flex-1 min-w-40" placeholder="Isi balasan admin"><button type="button" data-t="phone-reply" class="${BTN_LIGHT}">Kirim dari HP</button></div>
           <p class="text-xs text-gray-600">Mensimulasikan admin membalas lewat aplikasi WhatsApp di HP; bila "ambil alih otomatis" aktif, mode berubah ke admin.</p>
+          <p class="attn-banner text-xs" role="note">${icon('alert', 'icon-xs')}<span><b>Beda dengan aslinya:</b> Watzap saat ini tidak meneruskan balasan dari HP, jadi di WA-AMN asli balasan HP <b>tidak tercatat</b> dan bot tidak tahu admin sudah membalas. Balas dari WA-AMN agar tercatat.</span></p>
         </div>
       </div>
       <div class="card text-gray-700 space-y-2">
@@ -163,9 +180,30 @@ function setView(v) {
   msgs = v.messages; st = v.status || {}; stAt = Date.now(); data = v.data || {};
   numbers = v.numbers || []; leads = v.leads || []; offset = v.offset || 0;
   attn = attentionOf(v);
+  adminV = { windowOpen: !!v.windowOpen, schedules: v.schedules || [], pendingSchedule: v.pendingSchedule || null, templates: v.templates || {} };
 }
 
-function renderAll() { renderNumbers(); renderBody(); renderActions(); renderLine(); renderCrm(); }
+function renderAll() { renderNumbers(); renderBody(); renderActions(); renderLine(); renderAdmin(); renderCrm(); }
+
+/** Status jendela 24 jam + daftar jadwal "Acesio" untuk pengingat dan status invoice. */
+function renderAdmin() {
+  const el = $('#t-rem');
+  if (!el) return;
+  const w = adminV.windowOpen ? 'Customer chat dalam 24 jam terakhir: terkirim sebagai pesan biasa.'
+    : 'Customer belum chat / lebih dari 24 jam: hanya bisa lewat template';
+  const tw = (name) => (adminV.windowOpen ? w : `${w} ${name ? `("${name}").` : '(nama template belum diisi, jadi tidak bisa dikirim).'}`);
+  const list = adminV.schedules;
+  const pend = adminV.pendingSchedule;
+  const html = list.length
+    ? `<div class="flex flex-wrap items-end gap-2"><div><label for="t-rem-sel" class="block text-xs text-gray-600 mb-1">Pilih jadwal (dari Acesio)</label>
+        <select id="t-rem-sel" class="${INP} !w-auto">${list.map((s) => `<option value="${s.id}" ${pend && pend.tanggal === s.day && pend.jam === s.start_time ? 'selected' : ''}>${esc(LONG(s.day))} · ${esc(s.start_time)} WIB${s.services ? ' · ' + esc(s.services) : ''}</option>`).join('')}</select></div>
+        <button type="button" data-t="reminder" class="${BTN_LIGHT}">Kirim pengingat (simulasi)</button></div>
+        <p class="text-xs text-gray-600 mt-1">${esc(tw(adminV.templates.schedule))}</p>`
+    : '<p class="text-xs text-amber-800 bg-amber-50 rounded p-2"><b>Belum ada jadwal di Acesio</b> untuk nomor ini, jadi pengingat tidak bisa dikirim. Simulasikan jadwal dibuat dulu.</p>';
+  if (el.dataset.sig !== html) { el.dataset.sig = html; el.innerHTML = html; }
+  const inv = $('#t-inv-st');
+  if (inv) inv.textContent = tw(adminV.templates.invoice);
+}
 
 function renderNumbers() {
   const all = [...new Set([...numbers, phone])];
@@ -329,8 +367,27 @@ async function onAction(e) {
       const p = phone;
       const r = await send('/api/tester/schedule-confirm', { phone: p, tanggal: $('#t-sc-day').value || undefined, jam: $('#t-sc-time').value || undefined });
       if (gone || p !== phone) return;
-      chip('Acesio membuat jadwal (simulasi): konfirmasi jadwal dikirim');
+      chip(r.via === 'blocked'
+        ? `Acesio membuat jadwal (simulasi), tapi konfirmasi TIDAK terkirim: customer lebih dari 24 jam tidak chat${r.reminded ? '. Chat ditandai Perlu perhatian' : ''}`
+        : `Acesio membuat jadwal (simulasi): konfirmasi jadwal dikirim${tplNote(r)}`);
       setView(r.view);
+      await resync(p, before);
+      return;
+    } else if (b.dataset.t === 'reminder' || b.dataset.t === 'invoice') {
+      const before = snapshot();
+      const p = phone, isRem = b.dataset.t === 'reminder';
+      let body;
+      if (isRem) body = { phone: p, scheduleId: Number($('#t-rem-sel')?.value) };
+      else {
+        const raw = $('#t-inv').value.trim();
+        if (!raw) { toast('Tempel dulu teks invoice dari Jurnal', true); $('#t-inv').focus(); return; }
+        body = { phone: p, ...parseJurnalText(raw) };
+      }
+      const r = await send(`/api/tester/${b.dataset.t}`, body);
+      if (gone || p !== phone) return;
+      if (!isRem) $('#t-inv').value = '';
+      setView(r.view);
+      chip(`${isRem ? 'Pengingat jadwal' : 'Invoice'} dikirim admin (simulasi)${tplNote(r)}`);
       await resync(p, before);
       return;
     } else if (b.dataset.t === 'phone-reply') {

@@ -8,7 +8,8 @@ import * as settingsStore from './settings.js';
 import { classify, markTransactionDone } from './leads.js';
 import { processIncoming, makeRealAi, startBookingForm } from './bot-pipeline.js';
 import { setMode, remainingMs, adminReturnMs } from './bot-plan.js';
-import { kindText, deliver, scheduleExtras } from './api/v1.js';
+import { kindText, deliver, scheduleExtras, scheduleTemplateParams, scheduleMissedReason } from './api/v1.js';
+import { windowOpen, cleanInvoice, renderInvoice, templateParameter } from '../public/assets/js/invoice.js';
 import { sendExtraParts, numberedText, rememberChoice } from './bubbles.js';
 import { agentCfg, bookingState } from './crm-agent.js';
 import { scheduleFeedback, feedbackDue, sendFeedbackAsk } from './feedback-ask.js';
@@ -32,7 +33,12 @@ export function createTester(over = {}) {
   const aiImpl = over.ai || real.ai;
   const quotaImpl = over.quota || real?.quota;
   const testers = new Map(); // nomor -> {convs, lead, offset, sendFail}
-  let seq = 0;
+  let seq = 0, schSeq = 0;
+  // Hari ini (WIB) menurut jam simulasi nomor uji.
+  const today = (t) => new Date(tnow(t) + 7 * 3600000).toISOString().slice(0, 10);
+  // Jadwal "di Acesio" milik nomor uji = jadwal yang dibuat lewat Simulasikan jadwal dibuat (hari ini atau setelahnya).
+  const upcoming = (t) => (t?.schedules || []).filter((s) => s.day >= today(t));
+  const err = (code, message) => Object.assign(new Error(message), { code });
 
   const tnow = (t) => Date.now() + t.offset;
   const status = (t, S) => {
@@ -46,7 +52,7 @@ export function createTester(over = {}) {
   function T(phone) {
     if (testers.has(phone)) return testers.get(phone);
     const store = new Map();
-    const t = { phone, lead: null, offset: 0, sendFail: false, aiFail: false };
+    const t = { phone, lead: null, offset: 0, sendFail: false, aiFail: false, schedules: [], tpl: [] };
     t.convs = {
       get: (k) => store.get(k),
       getOrCreate(k, jid, name) {
@@ -77,6 +83,8 @@ export function createTester(over = {}) {
       sendList: simSend,
       qris: over.qris || (() => !!brandMod.readAsset('qris')),
       sendQris: simSend,
+      // Template Watzap disimulasikan: dicatat (nama, bahasa, isian) supaya terlihat di tester, tidak dikirim.
+      sendTemplate: async (jid, name, lang, params) => (t.tpl.push({ name, lang, params }), simSend()),
       acesioForm: over.acesioForm || (async () => structuredClone(NEW_CUSTOMER_FORM)),
       // Layanan & slot dibaca (hanya baca) dari Acesio bila terhubung; gagal -> tanpa daftar/tanpa cek slot.
       acesioServices: over.acesioServices || (async () => (await import('./acesio-booking.js')).fetchServices()),
@@ -134,6 +142,8 @@ export function createTester(over = {}) {
         phone, messages: c ? c.messages : [], status: t ? status(t, S) : { mode: 'bot', remainingMs: null, botEnabled: S.botEnabled },
         lead: t?.lead || null, data: c ? c.data : {}, now: t ? tnow(t) : Date.now(), offset: t?.offset || 0,
         needsAttention: !!c?.needsAttention, attentionReason: c?.attentionReason || '', numbers: [...testers.keys()],
+        windowOpen: !!c && windowOpen(c, t ? tnow(t) : Date.now()), schedules: upcoming(t), pendingSchedule: c?.pendingSchedule || null,
+        templates: { schedule: agentCfg(S).scheduleTemplateName || '', invoice: S.invoice?.templateName || '' },
         leads: [...testers].filter(([, x]) => x.lead).map(([ph, x]) => ({ ...x.lead, phone: ph, data: x.convs.get(ph).data })),
       };
     },
@@ -197,8 +207,28 @@ export function createTester(over = {}) {
       const t = T(phone), S = settings.get(), conv = t.convs.get(phone);
       const day = tanggal || new Date(tnow(t) + 86400000 + 7 * 3600000).toISOString().slice(0, 10);
       const nama = conv.form?.values?.name || t.lead?.name || '';
-      const text = kindText('scheduleConfirm', { nama, tanggal: day, jam, layanan }, S);
+      const vars = { nama, tanggal: day, jam, layanan };
+      t.schedules.push({ id: ++schSeq, day, start_time: jam, end_time: '', customer: nama, services: layanan });
+      const text = kindText('scheduleConfirm', vars, S);
+      // Sama dengan aslinya: customer > 24 jam tidak chat -> template (bila diatur) atau chat ditandai Perlu perhatian.
+      if (!windowOpen(conv, tnow(t))) {
+        const A = agentCfg(S);
+        if (A.scheduleTemplateName) {
+          const r = await t.deps.sendTemplate(conv.jid, A.scheduleTemplateName, A.scheduleTemplateLanguage || 'id', scheduleTemplateParams(vars, S));
+          conv.pendingSchedule = null;
+          const m = t.convs.addMessage(conv, 'bot', text, tnow(t));
+          Object.assign(m, { type: 'text', status: 'sent', waId: r.waId, replyKind: 'schedule_confirm', template: A.scheduleTemplateName, sender: 'app:acesio' });
+          return { via: 'template', template: t.tpl.at(-1), message: m, extra: [], view: this.testerView(phone) };
+        }
+        if (A.scheduleRemindAdmin !== false) {
+          const reason = scheduleMissedReason(vars);
+          t.convs.addMessage(conv, 'system', reason, tnow(t));
+          Object.assign(conv, { needsAttention: true, attentionReason: reason, attentionAt: tnow(t), pendingSchedule: { ...vars, at: tnow(t) } });
+        } else t.convs.addMessage(conv, 'system', 'Konfirmasi jadwal tidak terkirim: customer sudah lebih dari 24 jam tidak chat (pengingat admin dimatikan di Pengaturan, jadi chat tidak ditandai).', tnow(t));
+        return { via: 'blocked', reminded: A.scheduleRemindAdmin !== false, view: this.testerView(phone) };
+      }
       const r = await deliver({ jid: conv.jid, text, send: t.deps.send });
+      conv.pendingSchedule = null;
       const m = t.convs.addMessage(conv, 'bot', r.stored, tnow(t));
       Object.assign(m, { type: 'text', status: 'sent', waId: r.waId, replyKind: 'schedule_confirm', sender: 'app:acesio' });
       const extra = [];
@@ -211,7 +241,44 @@ export function createTester(over = {}) {
           extra.push(em);
         },
       });
-      return { message: m, extra, view: this.testerView(phone) };
+      return { via: 'text', message: m, extra, view: this.testerView(phone) };
+    },
+    /** Setara menu titik tiga -> Kirim pengingat jadwal: hanya untuk jadwal yang ada di "Acesio" (jadwal simulasi). */
+    async testerReminder(phone, scheduleId) {
+      const t = T(phone), S = settings.get(), A = agentCfg(S), conv = t.convs.get(phone);
+      const sch = upcoming(t).find((s) => s.id === Number(scheduleId));
+      if (!sch) throw err('NO_SCHEDULE', 'Belum ada jadwal di Acesio untuk nomor ini. Pengingat hanya bisa dikirim untuk jadwal yang sudah dibuat/diterima di Acesio: simulasikan jadwal dibuat dulu.');
+      const vars = { nama: sch.customer || '', tanggal: sch.day, jam: sch.start_time, layanan: sch.services };
+      const text = kindText('scheduleConfirm', vars, S);
+      let r, via = 'text';
+      if (windowOpen(conv, tnow(t))) r = await t.deps.send(conv.jid, text);
+      else {
+        if (!A.scheduleTemplateName) throw err('NO_TEMPLATE', 'Customer sudah lebih dari 24 jam tidak chat, jadi pengingat hanya bisa dikirim lewat template. Isi nama template di Pengaturan → Agen CRM → Konfirmasi jadwal.');
+        r = await t.deps.sendTemplate(conv.jid, A.scheduleTemplateName, A.scheduleTemplateLanguage || 'id', scheduleTemplateParams(vars, S));
+        via = 'template';
+      }
+      const m = t.convs.addMessage(conv, 'admin', text, tnow(t));
+      Object.assign(m, { type: 'text', status: 'sent', waId: r.waId, sender: 'Admin (uji)', replyKind: 'schedule_reminder', scheduleId: sch.id, ...(via === 'template' ? { template: A.scheduleTemplateName } : {}) });
+      conv.pendingSchedule = null;
+      if (/^Konfirmasi jadwal/.test(conv.attentionReason || '')) Object.assign(conv, { needsAttention: false, attentionReason: null, attentionAt: null });
+      return { via, template: via === 'template' ? t.tpl.at(-1) : null, message: m, view: this.testerView(phone) };
+    },
+    /** Setara tombol Kirim invoice di Percakapan Masuk, ke nomor uji ini. */
+    async testerInvoice(phone, body = {}) {
+      const t = T(phone), S = settings.get(), inv = S.invoice || {}, conv = t.convs.get(phone);
+      const { fields, error } = cleanInvoice(body, inv);
+      if (error) throw err('BAD_INVOICE', error);
+      const text = renderInvoice(fields, inv);
+      let r, via = 'text';
+      if (windowOpen(conv, tnow(t))) r = await t.deps.send(conv.jid, text);
+      else {
+        if (!inv.templateName) throw err('NO_TEMPLATE', 'Customer belum chat dalam 24 jam terakhir, jadi wajib memakai template. Isi nama template invoice di Pengaturan → Pesan bot.');
+        r = await t.deps.sendTemplate(conv.jid, inv.templateName, inv.templateLanguage, templateParameter(fields, inv));
+        via = 'template';
+      }
+      const m = t.convs.addMessage(conv, 'admin', text, tnow(t));
+      Object.assign(m, { type: 'text', status: 'sent', waId: r.waId, sender: 'Admin (uji)', invoice: { number: fields.number, amount: fields.amount, url: fields.url }, ...(via === 'template' ? { template: inv.templateName } : {}) });
+      return { via, template: via === 'template' ? t.tpl.at(-1) : null, message: m, view: this.testerView(phone) };
     },
     async testerPhoneReply(phone, text) {
       const t = T(phone);
@@ -224,4 +291,6 @@ const def = createTester();
 export const { testerView, testerSend, testerReset, testerMode, testerAdvance, testerPhoneReply, testerTransactionDone } = def;
 export const testerScheduleConfirm = (...a) => def.testerScheduleConfirm(...a);
 export const testerBookingForm = (...a) => def.testerBookingForm(...a);
+export const testerReminder = (...a) => def.testerReminder(...a);
+export const testerInvoice = (...a) => def.testerInvoice(...a);
 export const testerFinishPaid = (...a) => def.testerFinishPaid(...a);
