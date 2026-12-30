@@ -57,6 +57,25 @@ export async function fetchSlots(day, opts) {
   return { day, step: Number(j.step_minutes) || 60, slots: j.slots.map((s) => ({ time: String(s.time), available: s.available === true })) };
 }
 
+/**
+ * Jadwal mendatang customer di Acesio (status baru, hari ini atau setelahnya), untuk "Kirim pengingat jadwal".
+ * -> { configured:false } bila Acesio belum disambungkan; { configured:true, schedules:null } bila tidak terjangkau;
+ *    selain itu { configured:true, schedules:[{ id, day, start_time, end_time, customer, services }] }.
+ */
+export async function fetchUpcomingSchedules(phone, opts = {}) {
+  if (!getLink().key) return { configured: false, schedules: null };
+  const p = String(phone || '').replace(/\D/g, '');
+  const j = p ? await get(`/api/bot/upcoming-schedules?phone=${encodeURIComponent(p)}`, opts) : null;
+  if (!j || !Array.isArray(j.schedules)) return { configured: true, schedules: null };
+  return {
+    configured: true,
+    schedules: j.schedules.filter((s) => s && /^\d{4}-\d{2}-\d{2}$/.test(String(s.day))).map((s) => ({
+      id: Number(s.id), day: String(s.day), start_time: String(s.start_time || '').slice(0, 5), end_time: String(s.end_time || '').slice(0, 5),
+      customer: String(s.customer || ''), services: String(s.services || ''),
+    })),
+  };
+}
+
 /** Status pengajuan: { [wa_lead_id]: {status, rejection_reason, schedule} } atau null. Maksimal 50 id per panggilan. */
 export async function fetchStatuses(ids, opts) {
   const list = [...new Set(ids)].slice(0, 50);

@@ -337,38 +337,43 @@ export function scheduleText(tpl, v, brand = '') {
   return t.replace(/\{(nama|tanggal|jam|layanan|klinik)\}/gi, (_, k) => x[k.toLowerCase()] || '').replace(/[ \t]{2,}/g, ' ').replace(/ ([,.])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-function reminderDialog() {
+async function reminderDialog() {
   const at = phone, c = conv, ps = c.pendingSchedule || {};
   const A = S.crmAgent || {};
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(ps.tanggal || '') ? ps.tanggal : '';
-  const time = /^\d{1,2}[:.]\d{2}$/.test(ps.jam || '') ? ps.jam.replace('.', ':').padStart(5, '0') : '';
+  let info;
+  try { info = await api('/api/reminder/schedules?phone=' + encodeURIComponent(at)); } catch (e) { toast(e.message, true); return; }
+  const list = info.schedules || [];
+  if (!list.length) {
+    modal('Kirim pengingat jadwal', `<div class="attn-banner" role="note"><span><b>Belum ada jadwal di Acesio</b> untuk nomor ini. Pengingat hanya bisa dikirim untuk jadwal yang sudah dibuat atau diterima di Acesio (hari ini atau setelahnya).</span></div>
+      <p class="text-sm text-gray-700">Buat atau terima jadwalnya dulu di Acesio, lalu buka menu ini lagi.</p>`, async () => {}, 'Tutup');
+    return;
+  }
+  const pre = list.find((x) => x.day === ps.tanggal && x.start_time === String(ps.jam || '').replace('.', ':').padStart(5, '0')) || list[0];
+  const label = (x) => `${LONG_DAY(x.day)} · ${x.start_time}${x.end_time ? '–' + x.end_time : ''} WIB${x.services ? ' · ' + x.services : ''}`;
   const d = modal('Kirim pengingat jadwal', `
-    ${c.pendingSchedule ? '<div class="attn-banner" role="note"><span>Konfirmasi jadwal dari Acesio belum terkirim ke customer ini. Data di bawah sudah terisi dari jadwalnya.</span></div>' : ''}
-    <div class="grid sm:grid-cols-2 gap-3">
-      <label class="block text-sm font-medium text-gray-800">Nama customer<input name="nama" maxlength="80" class="${INP} mt-1" value="${esc(ps.nama || c.name || '')}"></label>
-      <label class="block text-sm font-medium text-gray-800">Layanan<input name="layanan" maxlength="80" class="${INP} mt-1" value="${esc(ps.layanan || '')}" placeholder="Fisioterapi"></label>
-      <label class="block text-sm font-medium text-gray-800">Tanggal<input name="tanggal" type="date" class="${INP} mt-1" value="${esc(date)}" required></label>
-      <label class="block text-sm font-medium text-gray-800">Jam<input name="jam" type="time" class="${INP} mt-1" value="${esc(time)}" required></label>
-    </div>
-    <p class="text-xs text-gray-700" data-rem-status role="status" aria-live="polite"></p>
+    ${c.pendingSchedule ? '<div class="attn-banner" role="note"><span>Konfirmasi jadwal dari Acesio belum terkirim ke customer ini.</span></div>' : ''}
+    <fieldset class="space-y-2"><legend class="text-sm font-medium text-gray-800 mb-1">Pilih jadwal (dari Acesio)</legend>
+      ${list.map((x) => `<label class="flex gap-2 items-start text-sm border border-gray-200 rounded p-2"><input type="radio" name="sid" value="${x.id}" class="mt-1" ${x.id === pre.id ? 'checked' : ''}><span>${esc(label(x))}</span></label>`).join('')}
+    </fieldset>
+    <p class="text-xs text-gray-700" data-rem-status role="status">${info.windowOpen ? 'Dikirim sebagai pesan biasa (customer chat dalam 24 jam terakhir).'
+      : info.templateName ? `Customer sudah lebih dari 24 jam tidak chat, jadi dikirim lewat template "${esc(info.templateName)}".`
+        : 'Customer sudah lebih dari 24 jam tidak chat. Pengingat hanya bisa dikirim lewat template: isi nama template di Pengaturan → Agen CRM → Konfirmasi jadwal.'}</p>
     <div><p class="text-sm font-medium text-gray-800 mb-1">Pratinjau pesan</p><div data-rem-preview class="text-sm whitespace-pre-line bg-gray-50 border border-gray-200 rounded p-3 text-gray-800"></div>
     <p class="text-xs text-gray-600 mt-1">Isi pesan diatur di Pengaturan → Agen CRM → Konfirmasi jadwal.</p></div>`,
   async (form) => {
-    const v = Object.fromEntries(new FormData(form));
-    if (!v.tanggal || !v.jam) throw new Error('Isi tanggal dan jam jadwal.');
-    const r = await send('/api/reminder/schedule', { phone: at, nama: v.nama, layanan: v.layanan, tanggal: v.tanggal, jam: v.jam });
+    const sid = Number(new FormData(form).get('sid'));
+    if (!sid) throw new Error('Pilih jadwal dulu.');
+    const r = await send('/api/reminder/schedule', { phone: at, scheduleId: sid });
     await tick();
     toast(r.via === 'template' ? `Pengingat jadwal terkirim lewat template ${A.scheduleTemplateName}` : 'Pengingat jadwal terkirim');
   }, 'Kirim pengingat', { wide: true });
-  const form = d.form, prev = form.querySelector('[data-rem-preview]'), status = form.querySelector('[data-rem-status]');
-  const paint = () => { prev.textContent = scheduleText(A.scheduleMessage, Object.fromEntries(new FormData(form)), S.brandName || '') || '(isi pesan konfirmasi masih kosong)'; };
-  form.addEventListener('input', paint);
+  const form = d.form, prev = form.querySelector('[data-rem-preview]');
+  const paint = () => {
+    const x = list.find((y) => y.id === Number(new FormData(form).get('sid'))) || pre;
+    prev.textContent = scheduleText(A.scheduleMessage, { nama: x.customer || c.name || '', tanggal: x.day, jam: x.start_time, layanan: x.services }, S.brandName || '') || '(isi pesan konfirmasi masih kosong)';
+  };
+  form.addEventListener('change', paint);
   paint();
-  api('/api/invoice/check?phone=' + encodeURIComponent(at)).then((r) => {
-    status.textContent = r.windowOpen ? 'Dikirim sebagai pesan biasa (customer chat dalam 24 jam terakhir).'
-      : A.scheduleTemplateName ? `Customer sudah lebih dari 24 jam tidak chat, jadi dikirim lewat template "${A.scheduleTemplateName}".`
-        : 'Customer sudah lebih dari 24 jam tidak chat. Pengingat hanya bisa dikirim lewat template: isi nama template di Pengaturan → Agen CRM → Konfirmasi jadwal.';
-  }).catch(() => {});
 }
 
 /* ---------- kirim invoice Jurnal ---------- */
