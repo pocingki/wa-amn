@@ -308,7 +308,7 @@ test('[MOCK] AI aktif tetapi tanpa kunci -> fallback lama, tanpa panggilan AI', 
 });
 
 // ================================================================ 2. Balasan AI sukses + isi prompt
-test('[MOCK] pertanyaan bebas -> balasan AI terkirim, kuota +1, urutan pembuka -> AI -> pertanyaan referensi', async () => {
+test('[MOCK] pertanyaan bebas -> balasan AI terkirim, kuota +1, urutan pembuka -> AI (tanpa pertanyaan referensi)', async () => {
   const k = await c.put('/api/ai/key', { key: API_KEY_AI });
   assert.equal(k.status, 200, k.text);
   assert.deepEqual(k.json, { hasKey: true });
@@ -321,10 +321,10 @@ test('[MOCK] pertanyaan bebas -> balasan AI terkirim, kuota +1, urutan pembuka -
 
   assert.equal(aiHits(), h0 + 1, 'tepat satu panggilan AI');
   const texts = wa.texts(phone);
-  assert.equal(texts.length, 3, JSON.stringify(texts));
+  assert.equal(texts.length, 2, JSON.stringify(texts));
   assert.match(texts[0], /selamat datang/i);
   assert.equal(texts[1], AI_TEXT);
-  assert.match(texts[2], /mengetahui kami dari mana/);
+  assert.equal(texts.some((t) => /mengetahui kami dari mana/.test(t)), false, 'referensi tidak ditanyakan');
   const u1 = await usage();
   assert.equal(u1.month.used, u0 + 1, 'kuota bertambah 1');
   assert.equal(u1.month.reserved, 0);
@@ -332,7 +332,7 @@ test('[MOCK] pertanyaan bebas -> balasan AI terkirim, kuota +1, urutan pembuka -
   assert.ok(u1.tokens.input >= 120 && u1.tokens.output >= 15, 'token dicatat dari usage penyedia');
 
   const msgs = (await conv(phone)).messages.filter((m) => m.by === 'bot');
-  assert.deepEqual(msgs.map((m) => m.replyKind), ['opening', 'ai', 'question']);
+  assert.deepEqual(msgs.map((m) => m.replyKind), ['opening', 'ai']);
   assert.ok(msgs.every((m) => m.status === 'sent'));
 });
 
@@ -365,11 +365,11 @@ test('[MOCK] prompt ke penyedia: memuat basis pengetahuan dan aturan keras, TANP
 
 test('[MOCK] salam saja tidak memakai AI; pesan nomor lama tanpa salam tidak memicu pembuka; salam di nomor lama memicu pembuka', async () => {
   const phone = newPhone();
-  await inbound(phone, 'Halo'); // nomor baru: pembuka + pertanyaan referensi, tanpa AI
+  await inbound(phone, 'Halo'); // nomor baru: pembuka saja, tanpa AI
   const h0 = aiHits();
   const t1 = wa.texts(phone);
   assert.match(t1[0], /selamat datang/i);
-  assert.equal(t1.length, 2, JSON.stringify(t1)); // pembuka + pertanyaan referensi, tanpa balasan AI
+  assert.equal(t1.length, 1, JSON.stringify(t1)); // pembuka saja, tanpa balasan AI
   assert.equal(t1.includes(AI_TEXT), false);
   assert.equal(h0, aiHits());
 
@@ -386,8 +386,8 @@ test('[MOCK] salam saja tidak memakai AI; pesan nomor lama tanpa salam tidak mem
   assert.equal(aiHits(), h1, 'salam saja tanpa AI');
 });
 
-// ================================================================ 3. Aturan referensi + lead (nama, nomor)
-test('[MOCK] referensi: jawaban disimpan (maks 50), tidak ditanya lagi; lewati menghentikan pertanyaan; nama dari pushName', async () => {
+// ================================================================ 3. Lead (nama, nomor, Sumber otomatis; referensi tidak ditanyakan)
+test('[MOCK] referensi tidak ditanyakan; Sumber dideteksi otomatis; balasan biasa tidak jadi referensi; nama dari pushName', async () => {
   const phone = newPhone();
   await inbound(phone, 'Halo', { name: '  Andi   Wijaya  ' });
   let lead = await leadOf(phone);
@@ -395,23 +395,15 @@ test('[MOCK] referensi: jawaban disimpan (maks 50), tidak ditanya lagi; lewati m
   assert.equal(lead.waName, 'Andi Wijaya', 'pushName dirapikan');
   assert.equal(lead.name, 'Andi Wijaya', 'name kosong diisi dari waName');
 
-  const panjang = 'Instagram dari iklan ' + 'x'.repeat(80);
-  await inbound(phone, panjang);
+  await inbound(phone, 'Instagram dari iklan kemarin');
   lead = await leadOf(phone);
-  assert.equal(lead.referensi, panjang.slice(0, 50));
-  const q = wa.texts(phone).filter((t) => /mengetahui kami dari mana/.test(t)).length;
-  await inbound(phone, 'Terima kasih');
-  assert.equal(wa.texts(phone).filter((t) => /mengetahui kami dari mana/.test(t)).length, q, 'referensi terisi: tidak ditanya lagi');
+  assert.equal(lead.referensi || '', '', 'balasan biasa tidak dicatat sebagai referensi');
+  assert.equal(wa.texts(phone).filter((t) => /mengetahui kami dari mana/.test(t)).length, 0, 'referensi tidak pernah ditanyakan');
 
-  // Nomor lain: jawab "lewati" -> berhenti ditanya.
+  // Sumber dideteksi dari pesan pertama.
   const p2 = newPhone();
-  await inbound(p2, 'Halo');
-  assert.equal(wa.texts(p2).filter((t) => /mengetahui kami dari mana/.test(t)).length, 1);
-  await inbound(p2, 'lewati');
-  const q2 = wa.texts(p2).filter((t) => /mengetahui kami dari mana/.test(t)).length;
-  await inbound(p2, 'ok baik');
-  assert.equal(wa.texts(p2).filter((t) => /mengetahui kami dari mana/.test(t)).length, q2, 'tidak bertanya lagi setelah dilewati');
-  assert.equal((await leadOf(p2)).referensi || '', '', 'lewati tidak mengisi referensi');
+  await inbound(p2, 'Halo kak, saya lihat di TikTok');
+  assert.equal((await leadOf(p2)).platform, 'TikTok');
 });
 
 test('[MOCK] nama yang sudah ada tidak ditimpa pushName baru', async () => {
@@ -709,9 +701,7 @@ test('[MOCK] UI Pengaturan menawarkan Watzap dan Convia, tanpa QR/Baileys; backe
 test('[MOCK] Acesio: kesiapan data; tanpa persetujuan S&K pengajuan ditolak (TERMS_REQUIRED)', async () => {
   const phone = newPhone();
   await inbound(phone, 'Halo', { name: 'Budi Santoso' });
-  await inbound(phone, 'Instagram', { name: 'Budi Santoso' });
   const lead = await leadOf(phone);
-  assert.equal(lead.referensi, 'Instagram');
   assert.equal(lead.waName, 'Budi Santoso');
   assert.equal(lead.name, 'Budi Santoso');
 
@@ -739,7 +729,7 @@ test('[MOCK] Acesio: kesiapan data; tanpa persetujuan S&K pengajuan ditolak (TER
   assert.notEqual((await leadOf(phone)).acesioStatus, 'sent');
 });
 
-test('[MOCK] Acesio: data kurang (referensi/nama) -> 400 dengan daftar yang kurang, tanpa menyentuh Acesio', async () => {
+test('[MOCK] Acesio: data kurang (nama) -> 400 dengan daftar yang kurang (referensi tidak wajib), tanpa menyentuh Acesio', async () => {
   const phone = newPhone();
   await inbound(phone, 'Halo', { name: '' }); // pushName kosong -> waName kosong, name tetap "Tanpa Nama"
   const lead = await leadOf(phone);
@@ -749,7 +739,7 @@ test('[MOCK] Acesio: data kurang (referensi/nama) -> 400 dengan daftar yang kura
   const r = await c.post(`/api/leads/${lead.id}/send-to-acesio`, {});
   assert.equal(r.status, 400, r.text);
   assert.ok(Array.isArray(r.json.missing));
-  assert.ok(r.json.missing.includes('referensi'));
+  assert.equal(r.json.missing.includes('referensi'), false, 'referensi tidak wajib');
   assert.ok(r.json.missing.includes('name'));
   assert.equal(r.json.missing.includes('phone'), false);
   assert.equal(acesio.state.requests.length, n0, 'Acesio tidak disentuh');

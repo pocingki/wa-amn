@@ -35,12 +35,17 @@ export function formatPhone(phone, mode = 'digits') {
 }
 
 // Kelengkapan data untuk Acesio: pakai acesioReadiness dari server; cadangan lokal bila belum ada.
-const MISSING_LABEL = { phone: 'Nomor WhatsApp', referensi: 'Referensi', name: 'Nama' };
+const MISSING_LABEL = { phone: 'Nomor WhatsApp', name: 'Nama' };
+// Asal customer (dikirim ke Acesio): Sumber bila jelas, lalu jawaban referensi lama, lalu 'Lainnya'/'WhatsApp'. Sama dengan server.
+export const originOf = (l) => {
+  const p = String(l?.platform || '').trim();
+  if (p && !/^lainnya$/i.test(p)) return p;
+  return String(l?.referensi || '').trim() || p || 'WhatsApp';
+};
 export function readinessOf(l) {
   if (l.acesioReadiness && Array.isArray(l.acesioReadiness.missing)) return l.acesioReadiness;
   const missing = [];
   if (!/\d/.test(String(l.phone || ''))) missing.push('phone');
-  if (!String(l.referensi || '').trim()) missing.push('referensi');
   const nm = String(l.name || '').trim();
   if (nm.length < 2 || nm === 'Tanpa Nama') missing.push('name');
   const eligible = l.status === 'Hot Leads' && l.hotStage === 'Won';
@@ -593,7 +598,7 @@ function paintAcsQueue() {
       : `<span class="text-xs font-medium text-amber-700">Data kurang: ${esc(i.missing.join(', '))}</span>`;
     return `<li class="acs-row">
       <div class="acs-who"><p class="acs-name">${esc(i.name || 'Tanpa nama')}</p>
-      <p class="acs-meta">${esc(fmtPhone(i.phone))}${i.referensi ? ' &middot; ' + esc(i.referensi) : ''}</p>${badge}</div>
+      <p class="acs-meta">${esc(fmtPhone(i.phone))} &middot; Sumber: ${esc(i.origin || originOf(i))}</p>${badge}</div>
       <div class="acs-act">
         <button type="button" data-acs-open="${esc(i.id)}" class="${BTN} bg-white border border-gray-300 text-gray-700 hover:bg-gray-50">${i.ready ? 'Lihat' : 'Lengkapi'}</button>
         <button type="button" data-acs-one="${esc(i.id)}" class="${BTN} bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" ${i.ready && configured && !acsBusy ? '' : 'disabled'}>${i.acesioStatus === 'failed' ? 'Coba lagi' : 'Ajukan'}</button>
@@ -601,19 +606,17 @@ function paintAcsQueue() {
   }).join('')}</ul>`;
 }
 
-// Baris "menunggu cek DP": data booking dari formulir + referensi bisa diisi langsung + satu tombol konfirmasi & ajukan.
+// Baris "menunggu cek DP": data booking dari formulir + satu tombol konfirmasi & ajukan.
 function dpRow(i, configured) {
   const b = i.booking || {};
   const when = [b.day && fmtDay(b.day), b.time].filter(Boolean).join(' · ');
-  const needRef = (i.missingKeys || []).includes('referensi');
-  const otherMissing = (i.missing || []).filter((m) => m !== 'Referensi');
+  const otherMissing = i.missing || [];
   return `<li class="acs-row acs-row--dp">
       <div class="acs-who"><p class="acs-name">${esc(i.name || 'Tanpa nama')}</p>
-      <p class="acs-meta">${esc(fmtPhone(i.phone))}${i.referensi ? ' &middot; ' + esc(i.referensi) : ''}</p>
+      <p class="acs-meta">${esc(fmtPhone(i.phone))} &middot; Sumber: ${esc(i.origin || originOf(i))}</p>
       <p class="acs-meta">${esc(b.services || 'Layanan belum diisi')}${when ? ' &middot; ' + esc(when) : ''}</p>
       <span class="text-xs font-medium text-amber-700">Menunggu cek DP${i.termsAt ? ' &middot; S&amp;K disetujui ' + esc(fmtDT(i.termsAt)) : ''}</span>
       ${otherMissing.length ? `<span class="block text-xs font-medium text-red-700">Data kurang: ${esc(otherMissing.join(', '))} (klik Lihat)</span>` : ''}
-      ${needRef ? `<label class="block text-xs font-medium text-gray-700 mt-1">Referensi (dari mana tahu kami) <input data-acs-ref="${esc(i.id)}" maxlength="50" class="${INP} mt-0.5 !py-1" placeholder="mis. Instagram, teman, Google"></label>` : ''}
       </div>
       <div class="acs-act">
         <button type="button" data-acs-open="${esc(i.id)}" class="${BTN} bg-white border border-gray-300 text-gray-700 hover:bg-gray-50">Lihat</button>
@@ -646,13 +649,10 @@ function bindAcsQueue() {
     if (dp) {
       const id = dp.dataset.acsDp;
       const it = acsQ?.items.find((x) => x.id === id);
-      const refEl = $(`[data-acs-ref="${CSS.escape(id)}"]`);
-      const referensi = refEl ? refEl.value.trim() : '';
-      if (refEl && !referensi) { toast('Isi Referensi dulu (dari mana customer tahu kami).', true); refEl.focus(); return; }
       if (!(await confirmDialog('DP sudah masuk?', `Pastikan transfer DP dari ${it?.name || 'customer ini'} sudah masuk ke rekening. Setelah dikonfirmasi, tahap menjadi Won dan data diajukan ke Acesio untuk dijadwalkan.`, { okText: 'Ya, DP sudah masuk' }))) return;
       acsSubmit(`/api/leads/${encodeURIComponent(id)}/confirm-dp`, (r) => (r.acesio === 'failed'
         ? `${it?.name || 'Lead'}: DP dikonfirmasi (Won), tapi pengajuan ke Acesio gagal. Dicoba ulang otomatis, atau tekan Coba lagi.`
-        : `${it?.name || 'Lead'}: DP dikonfirmasi dan diajukan ke Acesio.`), referensi ? { referensi } : {});
+        : `${it?.name || 'Lead'}: DP dikonfirmasi dan diajukan ke Acesio.`));
       return;
     }
     const one = e.target.closest('[data-acs-one]');
@@ -675,10 +675,10 @@ const sel = (name, opts, cur) => `<select name="${name}" class="${INP}">${opts.m
 function acesioPanel(l) {
   const rd = readinessOf(l);
   const miss = new Set(rd.missing);
-  const items = ['phone', 'referensi', 'name'].map((k) => {
+  const items = ['phone', 'name'].map((k) => {
     const ok = !miss.has(k);
     return `<li class="flex items-center gap-2"><span aria-hidden="true" class="${ok ? 'text-emerald-700' : 'text-red-700'} font-bold">${ok ? '✓' : '✗'}</span><span>${MISSING_LABEL[k]}: <b>${ok ? 'lengkap' : 'kurang'}</b></span></li>`;
-  }).join('');
+  }).join('') + `<li class="flex items-center gap-2"><span aria-hidden="true" class="text-emerald-700 font-bold">✓</span><span>Sumber (asal customer): <b>${esc(originOf(l))}</b></span></li>`;
   let status = 'Belum diajukan ke Acesio.';
   if (l.acesioStatus === 'sent') {
     status = l.acesioReplayed
@@ -705,7 +705,7 @@ function acesioPanel(l) {
     <ul class="text-sm text-emerald-900 space-y-1" aria-label="Daftar periksa data Acesio">${items}</ul>
     ${bookingBox}
     <p class="text-xs ${l.acesioStatus === 'failed' || l.acesioDecision === 'rejected' ? 'text-red-700' : 'text-emerald-800'} font-medium" role="status">${esc(status)}</p>
-    ${l.acesioStatus === 'sent' && Array.isArray(l.acesioSentFields) ? `<p class="text-xs text-emerald-800">Data terkirim (${esc(l.acesioSelection || 'semua')}): nama, nomor, referensi${l.acesioSentFields.length ? ', ' + esc(l.acesioSentFields.map((k) => DATA_LABEL[k] || k).join(', ')) : ''}${l.acesioSentNote ? ', catatan' : ''}.</p>` : ''}
+    ${l.acesioStatus === 'sent' && Array.isArray(l.acesioSentFields) ? `<p class="text-xs text-emerald-800">Data terkirim (${esc(l.acesioSelection || 'semua')}): nama, nomor, sumber${l.acesioSentFields.length ? ', ' + esc(l.acesioSentFields.map((k) => DATA_LABEL[k] || k).join(', ')) : ''}${l.acesioSentNote ? ', catatan' : ''}.</p>` : ''}
     ${rd.eligible && l.acesioStatus !== 'sent' ? '<p class="text-xs text-emerald-800">Saat tahap diubah ke Won, data otomatis diajukan ke Acesio. Tombol di bawah untuk mencoba manual bila gagal.</p>' : ''}
     <div class="flex flex-wrap items-center gap-3">
       <button type="button" data-a="send-acesio" class="${BTN} bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" ${rd.ready ? '' : 'disabled'} ${hint ? 'aria-describedby="acesio-hint"' : ''}>Ajukan ke Acesio</button>
@@ -720,7 +720,7 @@ const DATA_LABEL = {
 };
 
 /**
- * Dialog pilih data yang diajukan ke Acesio. Identitas (nama, nomor, referensi) selalu terkirim.
+ * Dialog pilih data yang diajukan ke Acesio. Identitas (nama, nomor, sumber) selalu terkirim.
  * Resolve { fields, includeNote } atau null bila dibatalkan.
  */
 function pickAcesioFields(l) {
@@ -731,7 +731,7 @@ function pickAcesioFields(l) {
   return new Promise((resolve) => {
     let done = false;
     const d = modal('Pilih data yang diajukan ke Acesio', `
-      <p class="text-sm text-gray-600">Nama (<b>${esc(l.name || '-')}</b>), nomor WhatsApp, dan referensi <b>selalu</b> dikirim karena wajib bagi Acesio. Hapus centang data yang tidak ingin dikirim.</p>
+      <p class="text-sm text-gray-600">Nama (<b>${esc(l.name || '-')}</b>), nomor WhatsApp, dan sumber (<b>${esc(originOf(l))}</b>) <b>selalu</b> dikirim karena wajib bagi Acesio. Hapus centang data yang tidak ingin dikirim.</p>
       <fieldset class="border border-gray-200 rounded-lg p-3"><legend class="text-xs font-medium text-gray-600 px-1">Data customer</legend>
         ${rows.length ? rows.map(([k, v]) => box('f', k, DATA_LABEL[k] || k, String(v).slice(0, 120))).join('') : '<p class="text-sm text-gray-500">Tidak ada data tambahan yang terisi.</p>'}
       </fieldset>
@@ -782,8 +782,7 @@ async function openEdit(id, trigger) {
     <div class="block text-sm font-medium text-gray-700">No WA<div class="mt-1 font-normal flex flex-wrap items-center gap-2">${l.phone
       ? `<span class="${INP} bg-gray-100 !w-auto">${phoneSpan(l.phone)}</span><button type="button" data-a="copy-phone" data-phone="${esc(l.phone)}" aria-label="Salin nomor WhatsApp (angka)" class="text-xs font-medium px-2 py-1 rounded border border-gray-300 hover:bg-gray-50">Salin</button>`
       : `<span class="${INP} bg-gray-100 !w-auto text-gray-500">${esc(l.lid ? 'LID ' + l.lid : '-')}</span>${pill('Nomor belum terbaca', 'bg-gray-200 text-gray-700', 'Lead hanya punya LID/BSUID: nomor WhatsApp belum diketahui')}`}</div></div>
-    ${field('Referensi', `<input name="referensi" maxlength="50" class="${INP}" value="${esc(l.referensi || '')}">`, 'Dari mana customer mengetahui kami (maks 50 karakter). Diisi dari jawaban customer atau diedit di sini.')}
-    ${field('Sumber', sel('platform', platforms, l.platform))}
+    ${field('Sumber (asal customer)', sel('platform', platforms, l.platform), `Terdeteksi otomatis dari pesan pertama atau iklan; bisa diubah. Dikirim ke Acesio sebagai asal customer.${l.referensi ? ` Jawaban referensi lama customer: "${esc(l.referensi)}" (dipakai bila Sumber "Lainnya").` : ''}`)}
     ${field('Keyword Matched', `<input name="keyword" maxlength="200" class="${INP}" value="${esc(l.keyword)}">`)}
     ${field('Status Lead', sel('status', statuses, l.status), 'Otomatis: Cold saat pesan pertama; Warm saat menanyakan harga/layanan; Hot saat ada transaksi/booking/transfer; Patient saat kunjungan tercatat di Acesio; Inactive bila tidak berkunjung melewati batas hari. Jika diubah manual, dikunci.')}
     ${l.status === 'Hot Leads' ? field('Tahap Follow-Up Hot Lead', sel('hotStage', hotStages, l.hotStage || 'Follow Up'), 'Tingkatan verifikasi follow-up. Jika mencapai tahap Won, data dapat dikirim ke Acesio Dashboard.') : ''}
@@ -830,7 +829,6 @@ async function openEdit(id, trigger) {
     const fd = Object.fromEntries(new FormData(form));
     const body = { name: fd.name, keyword: fd.keyword, platform: fd.platform, status: fd.status };
     if (fd.hotStage) body.hotStage = fd.hotStage;
-    if (String(fd.referensi ?? '').trim() !== String(l.referensi || '')) body.referensi = String(fd.referensi ?? '').trim().slice(0, 50);
     if (fd.resetAuto) body.resetAuto = true;
     const cNew = { category: String(fd.c_category || '').trim(), story: String(fd.c_story || '').trim(), duration: String(fd.c_duration || '').trim() };
     const cOld = l.complaint || {};
@@ -903,8 +901,8 @@ async function openEdit(id, trigger) {
       if (a === 'send-acesio') {
         const fm = $('#lm').closest('form');
         const dirty = fm.elements.namedItem('name').value.trim() !== String(l.name || '').trim()
-          || fm.elements.namedItem('referensi').value.trim() !== String(l.referensi || '').trim();
-        if (dirty) { toast('Simpan perubahan Nama/Referensi dulu sebelum mengajukan ke Acesio', true); return; }
+          || fm.elements.namedItem('platform').value !== String(l.platform || '');
+        if (dirty) { toast('Simpan perubahan Nama/Sumber dulu sebelum mengajukan ke Acesio', true); return; }
         const sel = await pickAcesioFields(l);
         if (!sel) return; // dibatalkan
         b.disabled = true;

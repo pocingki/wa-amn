@@ -72,7 +72,7 @@ export function canStart(conv, lead, S) {
 export async function begin(d, conv, lead, now) {
   const f = await d.acesioForm(conv.phone);
   const missing = [...f.missing];
-  if (!lead?.referensi && !f.values.reference && !conv.data?.referensi) missing.push('referensi');
+  // Referensi tidak ditanyakan: asal customer = Sumber yang dideteksi otomatis.
   const A = agentCfg(d.settings?.get?.());
   // Formulir buatan admin di pengantar: dikirim apa adanya; yang ditanyakan = kolom di template itu saja.
   const tpl = templateFields(A.formIntro);

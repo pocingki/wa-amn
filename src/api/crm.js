@@ -114,13 +114,19 @@ function canonPhone(raw) {
 // ---------- kesiapan kirim ke Acesio ----------
 const placeholderName = (v) => { const t = String(v ?? '').trim(); return !t || /^tanpa nama$/i.test(t); };
 
-/** Eligible = Hot Leads tahap Won. missing: 'phone' | 'referensi' | 'name'. Murni; tidak mengubah lead. */
+/** Asal customer yang dikirim ke Acesio: Sumber (otomatis/diubah admin) bila jelas, lalu jawaban referensi lama, lalu 'Lainnya'/'WhatsApp'. */
+export const originOf = (l) => {
+  const p = String(l?.platform || '').trim();
+  if (p && !/^lainnya$/i.test(p)) return p;
+  return String(l?.referensi || '').trim() || p || 'WhatsApp';
+};
+
+/** Eligible = Hot Leads tahap Won. missing: 'phone' | 'name' (referensi tidak wajib lagi). Murni; tidak mengubah lead. */
 export function acesioReadiness(lead) {
   const l = isObj(lead) ? lead : {};
   const eligible = l.status === 'Hot Leads' && l.hotStage === 'Won';
   const missing = [];
   if (!/\d/.test(String(l.phone ?? ''))) missing.push('phone'); // hanya LID/BSUID
-  if (!String(l.referensi ?? '').trim()) missing.push('referensi');
   if (String(l.name ?? '').trim().length < 2 || placeholderName(l.name)) missing.push('name');
   return { eligible, ready: eligible && missing.length === 0, missing };
 }
@@ -408,7 +414,7 @@ async function submitToAcesio(cur, ctx, sel = {}) {
   const payload = {
     name: String(l.name).trim(),
     phone: canonPhone(l.phone) || String(l.phone).replace(/\D/g, ''),
-    platform: String(l.referensi).trim().slice(0, REFERENSI_MAX), // apa adanya; normalisasi (mis. 'fb') urusan Acesio
+    platform: originOf(l).slice(0, REFERENSI_MAX), // Sumber otomatis (kosakata platform sama dengan Acesio)
     keyword: String(l.keyword || '').slice(0, KEYWORD_MAX),
     note: picked.note,
     data: { ...picked.data, ...extra },
@@ -620,8 +626,6 @@ function awaitingDpConv(l) {
   const conv = C.get(String(l.phone));
   return conv && bookingState(conv) === 'agreed' ? conv : null;
 }
-/** Referensi yang sudah dijawab customer di formulir/chat (dipakai bila lead belum punya). */
-const convReferensi = (conv) => String(conv?.form?.values?.reference || conv?.data?.referensi || '').trim().slice(0, REFERENSI_MAX);
 
 /**
  * Antrean pengajuan ke Acesio:
@@ -636,11 +640,10 @@ function acesioQueue() {
     const conv = won ? null : awaitingDpConv(l);
     if (!won && !conv) continue;
     const v = listItem(l, today);
-    const refHint = v.referensi ? '' : convReferensi(conv);
-    const missing = v.acesioReadiness.missing.filter((k) => !(k === 'referensi' && refHint));
+    const missing = v.acesioReadiness.missing;
     const bd = { ...(v.data || {}), ...(conv?.form?.values || {}) };
     items.push({
-      id: v.id, name: v.name || '', phone: v.phone || '', referensi: v.referensi || refHint, keyword: v.keyword || '', platform: v.platform || '',
+      id: v.id, name: v.name || '', phone: v.phone || '', referensi: v.referensi || '', origin: originOf(v), keyword: v.keyword || '', platform: v.platform || '',
       stage: won ? 'won' : 'dp',
       booking: { services: String(bd.booking_services || ''), day: String(bd.booking_day || ''), time: String(bd.booking_time || '') },
       termsAt: conv?.form?.terms?.at || v.termsAccepted?.at || null,
@@ -1012,12 +1015,10 @@ export async function handle(req, res, url, ctx) {
     // ----- DP sudah masuk: konfirmasi (Won) + ajukan ke Acesio dalam satu langkah, dari antrean CRM -----
     if (sub === 'confirm-dp') {
       if (m !== 'POST') return notAllowed();
-      const b = await readJSON(); // { referensi?: string } bila referensi belum ada
+      const b = await readJSON();
       if (!b) return true;
       if (!getAcesioLink().key) return fail(503, 'Integrasi Acesio belum dikonfigurasi: isi alamat dan kunci Acesio di Pengaturan (tab Integrasi).');
       if (!awaitingDpConv(cur)) return fail(409, 'Customer ini tidak sedang menunggu konfirmasi DP (belum setuju S&K, atau sudah dikonfirmasi).');
-      const ref = (typeof b.referensi === 'string' ? b.referensi.trim().slice(0, REFERENSI_MAX) : '') || convReferensi(awaitingDpConv(cur));
-      if (ref && !String(cur.referensi || '').trim()) store.update(id, { referensi: ref });
       const miss = acesioReadiness(store.all().find((l) => l.id === id)).missing;
       if (miss.length) return fail(400, `Lengkapi dulu: ${miss.map((k) => MISSING_SHORT[k] || k).join(', ')}.`);
       const r = await finishBooking(cur.phone, { outcome: 'paid' }, ctx);

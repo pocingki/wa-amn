@@ -42,12 +42,15 @@ test('status hanya naik: Hot tidak turun oleh pesan biasa berikutnya', async () 
   assert.equal(after.json.lead.status, 'Hot Leads');
 });
 
-test('banyak pesan customer + 1 data terisi (referensi) -> Warm', async () => {
-  // Skor Warm: 4 poin dari >= 12 pesan + 1 poin dari satu kolom data (referensi) = batas 5.
-  // Data wajib kini hanya satu butir (referensi), jadi 11 pesan saja (3 + 1 = 4) belum cukup.
+test('banyak pesan biasa tanpa data -> tetap Cold (referensi tidak ditanyakan lagi); tanya harga -> Warm', async () => {
+  // Skor Warm: >= 12 pesan = 4 poin (batas 5). Dulu jawaban referensi menambah 1 poin; kini bot tidak bertanya,
+  // jadi Warm datang dari sinyal nyata (tanya harga/layanan, data terisi).
   const p = '628120000004';
   let last;
   for (let i = 1; i <= 12; i++) last = await send(p, i === 1 ? 'Halo kak dari Instagram' : `pertanyaan nomor ${i}`);
+  assert.equal(last.json.lead.status, 'Cold Leads');
+  assert.equal(last.json.lead.platform, 'Instagram', 'Sumber terdeteksi otomatis dari pesan pertama');
+  last = await send(p, 'berapa harga terapinya kak?');
   assert.equal(last.json.lead.status, 'Warm Leads');
 });
 
@@ -59,11 +62,12 @@ test('GET /api/tester memuat percakapan, lead, dan data nomor uji', async () => 
   assert.ok(v.json.status && ['bot', 'admin'].includes(v.json.status.mode));
 });
 
-test('alur data wajib: jawaban masuk ke data lead', async () => {
+test('tanpa pertanyaan referensi: balasan biasa tidak dicatat sebagai data, bot tidak bertanya "tahu dari mana"', async () => {
   const p = '628120000005';
-  await send(p, 'Halo kak dari Instagram');
+  const a = await send(p, 'Halo kak dari Instagram');
+  assert.equal((a.json.replies || []).some((m) => m.replyKind === 'question'), false);
   const r = await send(p, 'Budi Santoso');
-  assert.ok(r.json.data && Object.keys(r.json.data).length >= 1, 'data wajib tercatat');
+  assert.equal(r.json.data?.referensi, undefined);
 });
 
 test('nomor tidak valid -> 400; pesan kosong -> 400', async () => {

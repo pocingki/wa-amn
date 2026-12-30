@@ -78,7 +78,7 @@ test('autoSubmit mati atau data belum lengkap: tidak mengirim', async () => {
   const l = lead({ hotStage: 'Won' });
   assert.equal(await autoSubmitLead(l.id), null);
   settings.update({ crmAgent: { enabled: true, autoSubmit: true } });
-  const bad = lead({ hotStage: 'Won', referensi: '' });
+  const bad = lead({ hotStage: 'Won', name: 'Tanpa Nama' }); // nama kurang (referensi tidak wajib lagi)
   const r = await autoSubmitLead(bad.id);
   assert.equal(r.status, 400); assert.equal(posted.length, 0);
 });
@@ -255,7 +255,7 @@ test('daftar layanan: Acesio mati -> salinan terakhir dipakai; alamat lain / tid
   link.setLink(good);
 });
 
-test('Antrean: setuju S&K -> muncul "menunggu cek DP" dengan data booking; DP masuk, ajukan -> Won + diajukan; referensi bisa diisi di antrean', async () => {
+test('Antrean: setuju S&K -> muncul "menunggu cek DP" dengan data booking; DP masuk, ajukan -> Won + diajukan; asal = Sumber, referensi tidak wajib', async () => {
   const C = await import('../src/conversations.js');
   settings.update({ crmAgent: { enabled: true, autoSubmit: true } });
   posted.length = 0;
@@ -270,21 +270,20 @@ test('Antrean: setuju S&K -> muncul "menunggu cek DP" dengan data booking; DP ma
   assert.equal(it.stage, 'dp');
   assert.equal(it.booking.day, '2099-01-02');
   assert.equal(it.booking.services, 'Fisioterapi');
-  assert.deepEqual(it.missingKeys, ['referensi']);
+  assert.deepEqual(it.missingKeys, [], 'referensi kosong tidak menahan pengajuan');
+  assert.equal(it.origin, 'Instagram', 'asal customer = Sumber lead');
   assert.ok(q.counts.awaitingDp >= 1);
   assert.equal(q.items.filter((x) => x.stage === 'dp').every((x) => q.items.indexOf(x) < q.items.findIndex((y) => y.stage === 'won') || q.items.findIndex((y) => y.stage === 'won') < 0), true, 'menunggu DP di atas');
 
-  // tanpa referensi ditolak; Ajukan semua tidak menyentuh yang belum dikonfirmasi DP
-  assert.equal((await call('POST', `/api/leads/${l.id}/confirm-dp`, {})).status, 400);
+  // Ajukan semua tidak menyentuh yang belum dikonfirmasi DP
   await call('POST', '/api/leads/acesio/submit-all', {});
   assert.equal(posted.some((p) => p.wa_lead_id === l.id), false, 'ajukan semua tidak mengirim yang belum konfirmasi DP');
 
-  const r = await call('POST', `/api/leads/${l.id}/confirm-dp`, { referensi: 'Instagram' });
+  const r = await call('POST', `/api/leads/${l.id}/confirm-dp`, {});
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(r.json.acesio, 'sent');
   const cur = store.all().find((x) => x.id === l.id);
   assert.equal(cur.hotStage, 'Won');
-  assert.equal(cur.referensi, 'Instagram');
   assert.equal(cur.bookingOutcome.outcome, 'paid');
   const sent = posted.find((p) => p.wa_lead_id === l.id);
   assert.ok(sent, 'diajukan ke Acesio');

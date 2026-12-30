@@ -66,28 +66,18 @@ test('bagian kirim, teks bernomor, pemetaan balasan judul/angka', async () => {
 const S0 = { ...structuredClone(DEFAULTS), botEnabled: true, ai: { enabled: false }, brandName: 'Klinik Uji' };
 const tester = (S) => createTester({ settings: { get: () => S }, ai: { reply: async () => ({ ok: false }) }, quota: { refund() {}, release() {} }, acesioServices: async () => [], acesioSlots: async () => null, qris: () => false });
 
-test('pipeline: pembuka berdaftar + bubble tambahan; pilihan menu bukan jawaban referensi; Lainnya ditanya ulang', async () => {
+test('pipeline: pembuka berdaftar + bubble tambahan; referensi tidak ditanyakan (Sumber otomatis); pilihan menu bukan referensi', async () => {
   const S = { ...S0, bubbles: cleanBubbles({ opening: { choice: MENU, extra: [{ text: 'Promo Desember!', choice: { type: 'buttons', options: ['Lihat promo'] } }] }, question: { choice: SRC } }) };
   const T = tester(S), ph = '6281200000301';
   let r = await T.testerSend(ph, 'halo');
-  assert.deepEqual(r.replies.map((m) => m.replyKind), ['opening', 'opening_extra', 'question']);
+  assert.deepEqual(r.replies.map((m) => m.replyKind), ['opening', 'opening_extra'], 'tanpa pertanyaan referensi');
   assert.deepEqual(r.replies[0].list, MENU.options);
   assert.equal(r.replies[0].listButton, 'Lihat menu');
   assert.deepEqual(r.replies[1].buttons, ['Lihat promo']);
-  assert.deepEqual(r.replies[2].list, SRC.options);
 
   r = await T.testerSend(ph, 'Booking terapi');
   assert.equal(r.data.referensi, undefined, 'pilihan menu tidak dicatat sebagai referensi');
-  r = await T.testerSend(ph, 'Lainnya');
-  assert.equal(r.data.referensi, undefined);
-  assert.match(r.replies[0].text, /disebutkan dari mana/);
-  r = await T.testerSend(ph, 'brosur apotek');
-  assert.equal(r.data.referensi, 'brosur apotek');
-
-  const T2 = tester(S), p2 = '6281200000302';
-  await T2.testerSend(p2, 'halo');
-  r = await T2.testerSend(p2, '1'); // angka = pilihan daftar terakhir (sumber referensi)
-  assert.equal(r.data.referensi, 'Instagram');
+  assert.equal(r.replies.some((m) => m.replyKind === 'question'), false);
 
   const T3 = tester(S), p3 = '6281200000303';
   await T3.testerSend(p3, 'halo');
@@ -98,7 +88,7 @@ test('pipeline: pembuka berdaftar + bubble tambahan; pilihan menu bukan jawaban 
 test('pipeline: tanpa pengaturan bubble perilaku lama tetap; bubble tambahan DP memakai {nominal}', async () => {
   const T = tester(S0), ph = '6281200000304';
   const r = await T.testerSend(ph, 'halo');
-  assert.deepEqual(r.replies.map((m) => m.replyKind), ['opening', 'question']);
+  assert.deepEqual(r.replies.map((m) => m.replyKind), ['opening']);
   assert.equal(r.replies[0].list, undefined);
   const S = { ...S0, crmAgent: { ...S0.crmAgent, dpAmount: 'Rp 50.000' }, bubbles: cleanBubbles({ dp: { extra: [{ text: 'Nominal{nominal}, kirim bukti ya {nama}' }] } }) };
   const parts = partsOf(S, 'dp', 'DP', (t) => t.replace('{nominal}', ' sebesar Rp 50.000'));

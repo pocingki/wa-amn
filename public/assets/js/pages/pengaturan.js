@@ -469,7 +469,7 @@ function render() {
       </fieldset>
 
 
-      <p class="text-sm text-gray-600">Pesan pembuka, kata salam, pertanyaan referensi, pesan serah-terima, dan respons default ada di halaman <a href="#/pesan" class="underline font-medium">Pesan</a>.</p>
+      <p class="text-sm text-gray-600">Pesan pembuka, kata salam, pesan serah-terima, dan respons default ada di halaman <a href="#/pesan" class="underline font-medium">Pesan</a>.</p>
 
 
       <fieldset class="space-y-3 border-t border-gray-100 pt-4"><legend class="font-semibold text-brand-800 mb-2">Format nomor telepon</legend>

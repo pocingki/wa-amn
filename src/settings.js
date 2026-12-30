@@ -99,9 +99,10 @@ export const DEFAULTS = {
   knowledge: [],
   // Bubble template: pilihan (tombol/daftar) + bubble tambahan per template. Lihat src/bubbles.js.
   bubbles: {},
-  // Hanya satu butir: pertanyaan referensi. Field lama (nama, nomor, dll.) dimigrasikan keluar; data lead tidak dihapus.
+  // Pertanyaan referensi DIHAPUS: asal customer memakai Sumber yang dideteksi otomatis (platform). Butir dipertahankan
+  // (selalu nonaktif) supaya format file lama tetap terbaca; data referensi lama di lead tidak dihapus.
   requiredFields: [
-    { id: 'referensi', type: 'text', enabled: true, question: 'Boleh tahu, Kakak mengetahui kami dari mana?' },
+    { id: 'referensi', type: 'text', enabled: false, question: 'Boleh tahu, Kakak mengetahui kami dari mana?' },
   ],
   version: 1,
   updatedAt: 0,
@@ -271,7 +272,7 @@ function cleanRequired(list, base) {
   return [{
     id: 'referensi',
     type: 'text',
-    enabled: item ? item.enabled !== false : cur.enabled !== false,
+    enabled: false, // bot tidak lagi menanyakan referensi (Sumber dideteksi otomatis)
     question: item ? str(item.question, 500) || d.question : str(cur.question, 500) || d.question,
   }];
 }

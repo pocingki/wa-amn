@@ -63,14 +63,14 @@ test('lead Hot baru: bot kirim formulir, jawab bertahap, lengkap -> admin, nama 
   await processIncoming(M('mau booking dong'), t.d);
   const form = t.sent.find((x) => /Nama:/.test(x));
   assert.ok(form, 'formulir terkirim');
-  assert.match(form, /Tahu kami dari mana/);
+  assert.doesNotMatch(form, /Tahu kami dari mana/, 'referensi tidak ditanyakan: Sumber dideteksi otomatis');
   assert.ok(!/RM|SOAP/i.test(form));
   let r = await processIncoming(M('Nama: Budi Santoso\nJenis kelamin: pria\nTanggal lahir: 05/03/1990'), t.d);
   assert.equal(r.conv.mode, 'bot');
   assert.match(t.sent.at(-1), /masih kurang/i);
   assert.match(t.sent.at(-1), /Pekerjaan/);
   r.conv.needsAttention = false; r.conv.attentionReason = null; // sisa dari langkah sebelumnya (tanpa AI di tes)
-  r = await processIncoming(M('Pekerjaan: Guru\nDomisili: Bekasi\nTahu kami dari mana: Instagram'), t.d);
+  r = await processIncoming(M('Pekerjaan: Guru\nDomisili: Bekasi'), t.d);
   // formulir lengkap -> ringkasan + S&K dengan tombol; bot tetap memegang chat (info DP sudah dikirim bersama formulir)
   assert.equal(r.conv.mode, 'bot');
   assert.equal(r.conv.form.stage, 'terms');
@@ -83,7 +83,6 @@ test('lead Hot baru: bot kirim formulir, jawab bertahap, lengkap -> admin, nama 
   assert.equal(lead.waName, 'Nama WA', 'nama WA tetap tersimpan');
   assert.equal(lead.data.occupation, 'Guru'); assert.equal(lead.data.gender, 'L');
   assert.equal(lead.data.birth_date, '05/03/1990'); assert.equal(lead.data.month, 'November 2023');
-  assert.equal(lead.referensi, 'Instagram');
   // pertanyaan lain: dijawab biasa, S&K diingatkan lagi
   await processIncoming(M('jam buka sampai jam berapa ya'), t.d);
   assert.equal(r.conv.form.stage, 'terms');

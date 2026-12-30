@@ -30,13 +30,14 @@ test('shouldStart: lead belum Hot pun mulai formulir bila customer menyatakan ma
   assert.equal(shouldStart({ ...conv, form: {} }, warm, S, 'mau booking'), false);
   assert.equal(shouldStart({ ...conv, mode: 'admin' }, warm, S, 'mau booking'), false);
 });
-test('bot-plan: kalimat booking saat referensi ditunggu tidak dicatat sebagai referensi', () => {
+test('bot-plan: pertanyaan referensi dihapus (bawaan) -> sisa pertanyaan lama dibuang, jawaban tidak dicatat, tidak ditanya', () => {
   const S = { ...structuredClone(DEFAULTS), botEnabled: true, crmAgent: { ...DEFAULTS.crmAgent, enabled: true } };
   const conv = { mode: 'bot', openingSent: true, pending: 'referensi', data: {}, messages: [] };
-  plan(conv, { kind: 'text', text: 'oke saya mau terapi besok', ts: 1e12 }, S, 1e12, { crm: {} });
+  const p1 = plan(conv, { kind: 'text', text: 'oke saya mau terapi besok', ts: 1e12 }, S, 1e12, { crm: {} });
+  assert.equal(conv.pending, null, 'pertanyaan referensi yang menggantung dibuang');
+  const p2 = plan(conv, { kind: 'text', text: 'Instagram', ts: 1e12 + 1 }, S, 1e12 + 1, { crm: {} });
   assert.equal(conv.data.referensi, undefined);
-  plan(conv, { kind: 'text', text: 'Instagram', ts: 1e12 + 1 }, S, 1e12 + 1, { crm: {} });
-  assert.equal(conv.data.referensi, 'Instagram');
+  assert.equal([...p1.replies, ...p2.replies].some((r) => r.kind === 'question'), false, 'bot tidak menanyakan referensi');
 });
 
 // ---------- Admin memegang chat: tanda + tombol "Kirim formulir booking" ----------

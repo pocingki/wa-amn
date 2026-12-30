@@ -1,4 +1,4 @@
-// Pesan: SATU tempat untuk semua pesan bot (pembuka, kata salam, referensi, penutup, serah-terima, respons default) + Basis Pengetahuan AI.
+// Pesan: SATU tempat untuk semua pesan bot (pembuka, kata salam, serah-terima, respons default) + Basis Pengetahuan AI.
 import {
   $, esc, field, icon, INP, BTN_DARK, BTN_LIGHT, modal, toast, debounce, confirmDialog, getMe, isAdminRole,
   loadSettings, getSettings, saveSettings, onSettingsChange, fmtNum,
@@ -120,7 +120,6 @@ function paintKnowledge() {
 
 function render() {
   const dis = canEdit ? '' : 'disabled';
-  const ref = referensiField(S.requiredFields);
   const full = knowledgeOf(S).length >= KNOWLEDGE_LIMITS.entries;
   root.innerHTML = `<h1 class="sr-only">Pesan</h1><div class="space-y-8">
   ${canEdit ? '' : `<div class="attn-banner" role="note">${icon('info')}<span>Anda masuk sebagai Agen. Halaman ini hanya bisa dilihat; hanya Admin yang dapat mengubah pengaturan.</span></div>`}
@@ -140,17 +139,10 @@ function render() {
           <button type="button" id="g-reset" class="${BTN_LIGHT} shrink-0">Kembalikan bawaan</button>
         </div>` : ''}
       </div>
-      <div class="space-y-2 border-t border-gray-100 pt-4">
-        <label class="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="refEnabled" ${ref.enabled ? 'checked' : ''} ${dis}> 2. Tanya dari mana pelanggan mengenal Anda (referensi CRM)</label>
-        ${field('Pertanyaan referensi', `<textarea name="refQuestion" rows="2" maxlength="500" class="${INP}" ${dis}>${esc(ref.question)}</textarea>`, 'Jawaban disimpan sebagai referensi lead (maks. 50 karakter). Bila memakai daftar sumber, pilihan bernama "Lainnya" membuat bot bertanya sumbernya. ' + VARS)}
-        <div data-bkey="question" data-src="refQuestion" data-label="Pertanyaan referensi"></div>
-      </div>
       <div class="border-t border-gray-100 pt-4 space-y-4">
-        ${field('3. Pesan setelah semua data terkumpul', `<textarea name="completionMessage" rows="2" maxlength="2000" class="${INP}" ${dis}>${esc(S.completionMessage)}</textarea>`, VARS)}
-        <div data-bkey="completion" data-src="completionMessage" data-label="Pesan setelah data terkumpul"></div>
-        ${field('4. Pesan serah-terima ke admin', `<textarea name="handoverMessage" rows="2" maxlength="2000" class="${INP}" ${dis}>${esc(S.handoverMessage)}</textarea>`, 'Dikirim saat percakapan dialihkan dari bot ke admin. ' + VARS)}
+        ${field('2. Pesan serah-terima ke admin', `<textarea name="handoverMessage" rows="2" maxlength="2000" class="${INP}" ${dis}>${esc(S.handoverMessage)}</textarea>`, 'Dikirim saat percakapan dialihkan dari bot ke admin. ' + VARS)}
         <div data-bkey="handover" data-src="handoverMessage" data-label="Pesan serah-terima ke admin"></div>
-        ${field('5. Respons default (bila AI nonaktif atau belum diatur)', `<textarea name="fallbackMessage" rows="2" maxlength="2000" class="${INP}" ${dis}>${esc(S.fallbackMessage)}</textarea>`, 'Kosongkan agar bot diam.')}
+        ${field('3. Respons default (bila AI nonaktif atau belum diatur)', `<textarea name="fallbackMessage" rows="2" maxlength="2000" class="${INP}" ${dis}>${esc(S.fallbackMessage)}</textarea>`, 'Kosongkan agar bot diam.')}
         <div data-bkey="fallback" data-src="fallbackMessage" data-label="Respons default"></div>
       </div>
       <div id="msg-err" class="form-error" role="alert" hidden></div>
@@ -160,9 +152,9 @@ function render() {
       <summary class="cursor-pointer font-medium">Aturan singkat: kapan bot mengirim apa</summary>
       <ul class="list-disc pl-5 space-y-1 mt-2">
         <li>Nomor baru: pembuka selalu dikirim. Nomor lama: pembuka hanya bila pesan diawali kata salam (3 kata pertama; "p" hanya bila seluruh pesan).</li>
-        <li>Pesan yang hanya salam dibalas pembuka saja. Bila disertai pertanyaan: pembuka, jawaban AI, lalu pertanyaan referensi.</li>
-        <li>Referensi ditanyakan hanya bila belum terisi di CRM, maksimal 3 kali per sesi; pelanggan bisa membalas "lewati".</li>
-        <li>Pembuka dan pertanyaan referensi tidak memakai kuota AI. Lama sesi bot diatur di Pengaturan.</li>
+        <li>Pesan yang hanya salam dibalas pembuka saja. Bila disertai pertanyaan: pembuka lalu jawaban AI.</li>
+        <li>Bot tidak menanyakan "tahu dari mana": asal customer (Sumber) dideteksi otomatis dari pesan pertama atau iklan.</li>
+        <li>Pesan pembuka tidak memakai kuota AI. Lama sesi bot diatur di Pengaturan.</li>
       </ul>
     </details>
   </section>
@@ -209,12 +201,11 @@ function bind() {
       if (!greet.length) throw new Error('Daftar kata salam tidak boleh kosong.');
       const probs = bubbleEditorProblems(e.target);
       if (probs.length) throw new Error(probs[0]);
-      const requiredFields = buildReferensi({ enabled: v.get('refEnabled') === 'on', question: v.get('refQuestion') });
       box.hidden = true;
       commit({
-        openingMessage: String(v.get('openingMessage') ?? ''), completionMessage: String(v.get('completionMessage') ?? ''),
+        openingMessage: String(v.get('openingMessage') ?? ''),
         handoverMessage: String(v.get('handoverMessage') ?? ''), fallbackMessage: String(v.get('fallbackMessage') ?? ''),
-        greetingWords: [...greet], requiredFields, menuAdminChoice: String(v.get('menuAdminChoice') ?? '').trim(),
+        greetingWords: [...greet], menuAdminChoice: String(v.get('menuAdminChoice') ?? '').trim(),
         bubbles: readBubbleEditors(e.target),
       });
     } catch (err) { box.textContent = err.message; box.hidden = false; }

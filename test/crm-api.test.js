@@ -614,7 +614,7 @@ const mkWon = (o = {}) => mk({ status: 'Hot Leads', hotStage: 'Won', name: 'Sari
 const sendAce = (id) => call('POST', `/api/leads/${id}/send-to-acesio`, { body: {} });
 const stored = (id) => store.all().find((x) => x.id === id);
 
-test('acesioReadiness: eligible hanya Hot + Won; missing berurutan phone, referensi, name', () => {
+test('acesioReadiness: eligible hanya Hot + Won; missing berurutan phone, name (referensi tidak wajib)', () => {
   const full = { status: 'Hot Leads', hotStage: 'Won', phone: '6281381688802', referensi: 'Instagram', name: 'Sari' };
   assert.deepEqual(acesioReadiness(full), { eligible: true, ready: true, missing: [] });
   assert.deepEqual(acesioReadiness({ ...full, hotStage: 'Follow Up' }), { eligible: false, ready: false, missing: [] });
@@ -624,14 +624,14 @@ test('acesioReadiness: eligible hanya Hot + Won; missing berurutan phone, refere
   assert.deepEqual(acesioReadiness({ ...full, phone: 'tidak ada angka' }).missing, ['phone']); // tanpa angka
   const { phone: _p, ...tanpaPhone } = full;
   assert.deepEqual(acesioReadiness(tanpaPhone).missing, ['phone']);
-  assert.deepEqual(acesioReadiness({ ...full, referensi: '  ' }).missing, ['referensi']);
+  assert.deepEqual(acesioReadiness({ ...full, referensi: '  ' }).missing, []); // referensi tidak wajib lagi
   for (const name of [undefined, null, '', ' ', 'Tanpa Nama', 'tanpa nama', 'A', ' B ']) {
     assert.deepEqual(acesioReadiness({ ...full, name }).missing, ['name'], String(name));
   }
   assert.equal(acesioReadiness({ ...full, name: 'Al' }).ready, true); // 2 karakter cukup
   const none = acesioReadiness({ status: 'Hot Leads', hotStage: 'Won' });
-  assert.deepEqual(none, { eligible: true, ready: false, missing: ['phone', 'referensi', 'name'] });
-  assert.deepEqual(acesioReadiness(null), { eligible: false, ready: false, missing: ['phone', 'referensi', 'name'] });
+  assert.deepEqual(none, { eligible: true, ready: false, missing: ['phone', 'name'] });
+  assert.deepEqual(acesioReadiness(null), { eligible: false, ready: false, missing: ['phone', 'name'] });
 });
 
 test('acesioReadiness ikut di detail dan daftar lead', async () => {
@@ -644,7 +644,7 @@ test('acesioReadiness ikut di detail dan daftar lead', async () => {
   const list = (await call('GET', '/api/leads')).json.leads;
   const by = (id) => list.find((x) => x.id === id).acesioReadiness;
   assert.equal(by(ok.id).ready, true);
-  assert.deepEqual(by(lid.id).missing, ['phone', 'referensi']);
+  assert.deepEqual(by(lid.id).missing, ['phone']);
   assert.equal(by(cold.id).eligible, false);
 });
 
@@ -663,21 +663,27 @@ test('send-to-acesio: kurang nama -> 400 dengan daftar missing, tidak ada panggi
   });
 });
 
-test('send-to-acesio: kurang referensi -> 400 missing referensi', async () => {
+test('send-to-acesio: referensi kosong tetap diajukan; asal customer = Sumber (platform), Lainnya -> referensi lama -> WhatsApp', async () => {
   reset();
   await withAce(async (fa) => {
     for (const referensi of ['', '   ', undefined]) {
-      const l = mkWon({ referensi });
-      const r = await sendAce(l.id);
-      assert.equal(r.status, 400);
-      assert.deepEqual(r.json.missing, ['referensi']);
-      assert.match(r.json.error, /Referensi.*belum diisi/);
+      const l = mkWon({ referensi, phone: '62813' + Math.floor(Math.random() * 1e7) });
+      assert.equal((await sendAce(l.id)).status, 200);
     }
-    assert.equal(fa.seen.length, 0);
+    assert.deepEqual(fa.seen.map((x) => x.body.platform), ['Instagram', 'Instagram', 'Instagram']);
+    const lain = mkWon({ referensi: '', platform: 'Lainnya', phone: '6281300000001' });
+    assert.equal((await sendAce(lain.id)).status, 200);
+    assert.equal(fa.seen.at(-1).body.platform, 'Lainnya');
+    const lama = mkWon({ referensi: 'teman kantor', platform: 'Lainnya', phone: '6281300000002' });
+    assert.equal((await sendAce(lama.id)).status, 200);
+    assert.equal(fa.seen.at(-1).body.platform, 'teman kantor', 'Sumber Lainnya: jawaban referensi lama dipakai');
+    const kosong = mkWon({ referensi: '', platform: '', phone: '6281300000003' });
+    assert.equal((await sendAce(kosong.id)).status, 200);
+    assert.equal(fa.seen.at(-1).body.platform, 'WhatsApp');
   });
 });
 
-test('send-to-acesio: kurang nomor (hanya LID) -> 400 missing phone; semua kurang -> ketiganya terdaftar', async () => {
+test('send-to-acesio: kurang nomor (hanya LID) -> 400 missing phone; semua kurang -> keduanya terdaftar', async () => {
   reset();
   await withAce(async (fa) => {
     const lid = mkWon({ phone: '', lid: 'US.1349120865' });
@@ -688,8 +694,8 @@ test('send-to-acesio: kurang nomor (hanya LID) -> 400 missing phone; semua kuran
     const semua = mkWon({ phone: null, lid: 'US.2', referensi: '', name: 'Tanpa Nama' });
     const r2 = await sendAce(semua.id);
     assert.equal(r2.status, 400);
-    assert.deepEqual(r2.json.missing, ['phone', 'referensi', 'name']);
-    assert.match(r2.json.error, /Nomor telepon.*Referensi.*Nama/);
+    assert.deepEqual(r2.json.missing, ['phone', 'name']);
+    assert.match(r2.json.error, /Nomor telepon.*Nama/);
     assert.equal(fa.seen.length, 0);
   });
 });
@@ -707,7 +713,7 @@ test('send-to-acesio: belum Won / bukan Hot tetap 400 tanpa daftar missing', asy
   });
 });
 
-test('send-to-acesio: lengkap -> 200 dan payload.platform == referensi (bukan sumber lead)', async () => {
+test('send-to-acesio: lengkap -> 200 dan payload.platform == Sumber lead (Sumber dan referensi disatukan)', async () => {
   reset();
   await withAce(async (fa) => {
     const l = mkWon({ platform: 'TikTok', keyword: 'harga, booking', firstMessage: 'mau booking', followUpNote: 'telepon besok', data: { keluhan: 'pinggang' } });
@@ -720,7 +726,7 @@ test('send-to-acesio: lengkap -> 200 dan payload.platform == referensi (bukan su
     assert.ok(r.json.lead.acesioSentAt > 0);
     assert.equal(fa.seen.length, 1);
     const b = fa.seen[0].body;
-    assert.equal(b.platform, 'Instagram'); // dari referensi, bukan 'TikTok'
+    assert.equal(b.platform, 'TikTok'); // Sumber lead (dideteksi otomatis / dipilih admin) didahulukan
     assert.equal(b.name, 'Sari Dewi');
     assert.equal(b.phone, '6281381688802');
     assert.equal(b.keyword, 'harga, booking');
@@ -732,13 +738,13 @@ test('send-to-acesio: lengkap -> 200 dan payload.platform == referensi (bukan su
   });
 });
 
-test('send-to-acesio: singkatan "fb" dikirim apa adanya; referensi >50 dan keyword >100 dipotong', async () => {
+test('send-to-acesio: singkatan "fb" (referensi lama, Sumber Lainnya) dikirim apa adanya; >50 dan keyword >100 dipotong', async () => {
   reset();
   await withAce(async (fa) => {
-    const a = mkWon({ referensi: 'fb' });
+    const a = mkWon({ referensi: 'fb', platform: 'Lainnya' });
     assert.equal((await sendAce(a.id)).status, 200);
     assert.equal(fa.seen[0].body.platform, 'fb'); // normalisasi urusan Acesio
-    const panjang = mkWon({ phone: '6281381688803', referensi: 'r'.repeat(80), keyword: 'k'.repeat(150) });
+    const panjang = mkWon({ phone: '6281381688803', platform: 'Lainnya', referensi: 'r'.repeat(80), keyword: 'k'.repeat(150) });
     assert.equal((await sendAce(panjang.id)).status, 200);
     assert.equal(fa.seen[1].body.platform.length, 50);
     assert.equal(fa.seen[1].body.keyword.length, 100);

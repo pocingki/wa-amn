@@ -19,7 +19,7 @@ const readJson = (f) => fs.readFileSync(path.join(process.env.DATA_DIR, f), 'utf
   const c = s.get();
   assert.equal(c.version, 1);
   assert.ok(!('intents' in c) && !('slangMap' in c));
-  assert.deepEqual(c.requiredFields, [{ id: 'referensi', type: 'text', enabled: true, question: 'Boleh tahu, Kakak mengetahui kami dari mana?' }]);
+  assert.deepEqual(c.requiredFields, [{ id: 'referensi', type: 'text', enabled: false, question: 'Boleh tahu, Kakak mengetahui kami dari mana?' }]);
   assert.deepEqual(c.ai, {
     enabled: false, provider: 'openai-compatible', baseUrl: 'https://ai.helipod.io/v1', model: 'deepseek-v4.1-flash', persona: '', rules: '', maxHistory: 10, maxReplyChars: 600,
     timeoutMs: 20000, monthlyQuota: 1000, burstSeconds: 10,

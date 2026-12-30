@@ -48,7 +48,7 @@ const reset = () => { for (const l of [...store.all()]) store.remove(l.id); seen
 test('antrean: hanya Hot+Won yang belum terkirim; menandai data kurang; belum dikonfigurasi', async () => {
   reset();
   lead({ phone: '628111000001', name: 'Ayu Siap' });
-  lead({ phone: '628111000002', name: 'Budi Kurang', referensi: '' });
+  lead({ phone: '', lid: 'US.900', name: 'Budi Kurang', referensi: '' }); // referensi kosong boleh; nomor belum terbaca = kurang
   lead({ phone: '628111000003', name: 'Cici Cold', status: 'Cold Leads', hotStage: null });
   lead({ phone: '628111000004', name: 'Dedi Terkirim', acesioStatus: 'sent' });
   lead({ phone: '628111000005', name: 'Eka Hot Belum Won', hotStage: 'Follow Up' });
@@ -56,7 +56,7 @@ test('antrean: hanya Hot+Won yang belum terkirim; menandai data kurang; belum di
   assert.equal(q.configured, false);
   assert.deepEqual(q.items.map((i) => i.name), ['Ayu Siap', 'Budi Kurang']);
   assert.deepEqual(q.counts, { total: 2, awaitingDp: 0, ready: 1, incomplete: 1, failed: 0 }); // Eka (Hot, belum Won, belum setuju S&K) tidak masuk
-  assert.deepEqual(q.items[1].missing, ['Referensi']);
+  assert.deepEqual(q.items[1].missing, ['Nomor telepon']);
   assert.equal((await call('POST', '/api/leads/acesio/queue')).status, 405);
   const all = await call('POST', '/api/leads/acesio/submit-all');
   assert.equal(all.status, 503);
@@ -69,14 +69,14 @@ test('ajukan semua: hanya yang lengkap; satu gagal tidak menghentikan yang lain;
   const a = lead({ phone: '628122000001', name: 'Ayu' });
   const b = lead({ phone: '628122000002', name: 'Budi' });
   const c = lead({ phone: '628122000003', name: 'Cici' });
-  const d = lead({ phone: '628122000004', name: 'Dedi', referensi: '' });
+  const d = lead({ phone: '', lid: 'US.901', name: 'Dedi' });
   failPhone = b.phone; replayPhone = c.phone;
   const r = await call('POST', '/api/leads/acesio/submit-all');
   assert.equal(r.status, 200);
   assert.deepEqual([r.json.total, r.json.sent, r.json.replayed, r.json.failed, r.json.skippedIncomplete], [3, 1, 1, 1, 1]);
   assert.equal(r.json.ok, false);
   assert.equal(seen.length, 3, 'lead tidak lengkap tidak dikirim');
-  assert.equal(seen.some((x) => x.phone === d.phone), false);
+  assert.equal(seen.some((x) => x.wa_lead_id === d.id), false);
   const st = (l) => store.all().find((x) => x.id === l.id);
   assert.equal(st(a).acesioStatus, 'sent');
   assert.equal(st(b).acesioStatus, 'failed');
