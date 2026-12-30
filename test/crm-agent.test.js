@@ -230,3 +230,16 @@ test('Agen CRM mati: [BOOKING] diabaikan, jawaban AI dikirim', async () => {
   assert.ok(t.sent.some((x) => /formulir akan kami kirim/.test(x)));
   assert.equal(t.sent.some((x) => /Nama:/.test(x)), false);
 });
+
+test('Bot dimatikan (Balasan otomatis nonaktif): lead Hot dan [BOOKING] tidak memicu formulir; chat tetap tercatat, tidak ada kiriman', async () => {
+  const hot = mk(NEW); hot.d.settings = { get: () => ({ ...S, botEnabled: false }) };
+  const r = await processIncoming(M('mau booking kak'), hot.d);
+  assert.deepEqual(hot.sent, [], 'tidak ada pesan apa pun yang dikirim');
+  assert.equal(r.conv.form, undefined, 'formulir tidak dimulai');
+  assert.ok(r.conv.messages.some((m) => m.by === 'customer' && m.text === 'mau booking kak'), 'pesan customer tetap tercatat');
+  const ai = mkAi('Siap kak\n[BOOKING]'); const base = ai.d.settings.get();
+  ai.d.settings = { get: () => ({ ...base, botEnabled: false }) };
+  await processIncoming(M('besok bisa kak?'), ai.d);
+  assert.deepEqual(ai.sent, []);
+  assert.equal(ai.calls.length, 0, 'AI tidak dipanggil saat bot nonaktif');
+});

@@ -390,7 +390,8 @@ export async function processIncoming(msg, d) {
   }
   // Agen CRM: lead Hot atau customer menyatakan mau terapi/booking -> formulir data; jawaban formulir ditangani agen (bukan balasan biasa).
   let agentX = null;
-  if (!alreadyReplied && !fbX?.consumed && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot' && !msg.fromPhone) {
+  // Bot dimatikan (Pengaturan -> Balasan otomatis): agen CRM juga diam, tidak memulai/melanjutkan formulir.
+  if (S.botEnabled && !alreadyReplied && !fbX?.consumed && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot' && !msg.fromPhone) {
     try {
       const lead0 = findLead(d, msg.phone, msg.lid) || res?.lead || null;
       if (shouldStart(conv, lead0, S, msg.kind === 'text' ? msg.text : msg.caption)) await beginForm(d, conv, lead0, now);
@@ -412,7 +413,7 @@ export async function processIncoming(msg, d) {
   // (+ info DP) dikirim menggantikan jawaban AI, supaya AI tidak pernah mengatur jadwal sendiri.
   // Jawaban AI diminta lebih awal di sini dan dipakai ulang saat pengiriman (tidak ada panggilan AI kedua).
   let aiPre = null;
-  if (!agentX && !conv.form && !alreadyReplied && !fbX?.consumed && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot'
+  if (S.botEnabled && !agentX && !conv.form && !alreadyReplied && !fbX?.consumed && d.acesioForm && agentCfg(S).enabled && conv.mode === 'bot'
     && !msg.fromPhone && p.replies.some((r) => r.needsAi)) {
     const lead0 = findLead(d, msg.phone, msg.lid) || res?.lead || null;
     if (canStart(conv, lead0, S)) {

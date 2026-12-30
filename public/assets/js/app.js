@@ -133,6 +133,13 @@ async function refreshStatus() {
   } catch { /* abaikan; badge tetap di status terakhir */ }
 }
 
+// Pengingat di semua halaman selama balasan otomatis bot dimatikan (mis. saat admin mengatur promo).
+function applyBotBanner() {
+  const s = getSettings();
+  const el = document.getElementById('bot-off');
+  if (el && s) el.hidden = s.botEnabled !== false;
+}
+
 let brandColorSeen = null;
 function applyBrand() {
   const s = getSettings();
@@ -271,8 +278,9 @@ setupAccount();
 setupNotifications();
 window.addEventListener('hashchange', go);
 window.addEventListener('settings-changed', applyBrand);
+window.addEventListener('settings-changed', applyBotBanner);
 window.addEventListener('brand-changed', refreshBrandAssets);
-loadSettings().then(applyBrand).catch(() => {});
+loadSettings().then(() => { applyBrand(); applyBotBanner(); }).catch(() => {});
 refreshStatus();
 go();
 

@@ -451,8 +451,12 @@ function render() {
     <div data-panel="umum" class="card space-y-6">
       <div><h2 class="font-bold text-lg text-gray-900">Umum</h2><p class="text-sm text-gray-600">Berlaku untuk WhatsApp asli dan Bot Tester</p></div>
 
-      <fieldset class="space-y-4"><legend class="font-semibold text-brand-800 mb-2">Bot &amp; brand</legend>
-        ${chk('botEnabled', S.botEnabled, 'Bot aktif (membalas chat otomatis)', '', dis)}
+      <fieldset id="bot-box" class="space-y-2 rounded-lg border ${S.botEnabled ? 'border-emerald-200 bg-emerald-50' : 'border-amber-300 bg-amber-50'} p-4"><legend class="font-semibold text-brand-800 px-1">Balasan otomatis</legend>
+        ${chk('botEnabled', S.botEnabled, 'Bot aktif: membalas chat WhatsApp otomatis', 'Matikan bila admin ingin membalas semua chat sendiri, mis. saat mengatur promo atau informasi khusus. Selama nonaktif, chat customer tetap masuk ke Percakapan dan CRM, tapi bot tidak mengirim apa pun: pesan pembuka, balasan AI, form booking, dan permintaan kritik & saran berhenti. Langsung berlaku saat dicentang atau dilepas (tanpa tombol Simpan).', dis)}
+        <p id="bot-state" class="text-sm font-medium ${S.botEnabled ? 'text-emerald-800' : 'text-amber-800'}" role="status">Status sekarang: ${S.botEnabled ? 'AKTIF, bot membalas otomatis' : 'NONAKTIF, semua chat dibalas manual oleh admin'}</p>
+      </fieldset>
+
+      <fieldset class="space-y-4"><legend class="font-semibold text-brand-800 mb-2">Brand</legend>
         ${field('Nama brand', `<input name="brandName" class="${INP}" value="${esc(S.brandName)}" ${dis}>`, 'Tampil di header dan footer')}
         ${field('Tagline brand', `<input name="brandTagline" class="${INP}" value="${esc(S.brandTagline)}" ${dis}>`, 'Tampil di bawah nama brand pada header')}
         ${colorField(S, dis)}
@@ -587,6 +591,26 @@ function render() {
   bindAiVision();
   bindAcesio();
   paintUsage();
+  // Balasan otomatis: berlaku langsung saat diubah, tidak tertahan validasi bagian lain di formulir.
+  const botBox = $('#s-form input[name="botEnabled"]');
+  const paintBot = (on) => {
+    $('#bot-box').className = `space-y-2 rounded-lg border ${on ? 'border-emerald-200 bg-emerald-50' : 'border-amber-300 bg-amber-50'} p-4`;
+    const st = $('#bot-state');
+    st.className = `text-sm font-medium ${on ? 'text-emerald-800' : 'text-amber-800'}`;
+    st.textContent = `Status sekarang: ${on ? 'AKTIF, bot membalas otomatis' : 'NONAKTIF, semua chat dibalas manual oleh admin'}`;
+  };
+  if (botBox && canEdit) botBox.onchange = async () => {
+    const on = botBox.checked;
+    botBox.disabled = true;
+    try {
+      await saveSettings({ botEnabled: on }, { message: on ? 'Bot diaktifkan: chat dibalas otomatis lagi' : 'Bot dinonaktifkan: chat tidak dibalas otomatis' });
+      paintBot(on);
+    } catch (err) {
+      botBox.checked = !on;
+      if (!err.conflict) toast(err.message, true);
+    } finally { botBox.disabled = false; }
+  };
+
   $('#s-form').onsubmit = async (e) => {
     e.preventDefault();
     if (!canEdit) return;
