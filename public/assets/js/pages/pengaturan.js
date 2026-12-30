@@ -675,17 +675,14 @@ function vKeyBoxHTML() {
   return `${status}<div class="flex gap-2 flex-wrap"><button type="button" id="aiv-key-change" class="${BTN_LIGHT}">Ganti</button><button type="button" id="aiv-key-del" class="${BTN_LIGHT}">Hapus</button></div>`;
 }
 
-/** Penyedia tetap: Helipod AI Gateway (tidak bisa diganti). */
-const helipodBox = (url = HELIPOD.baseUrl) => `<div class="text-sm border border-gray-200 rounded-xl p-3 bg-gray-50"><div class="font-medium text-gray-900">Penyedia: Helipod AI Gateway</div><div class="text-xs text-gray-600 break-all">Alamat: ${esc(url || HELIPOD.baseUrl)} &middot; kunci API berawalan hel_ai_</div></div>`;
 const modelList = (id, list) => `<datalist id="${id}">${list.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>`;
 
 function aiVisionHTML(V, dis) {
   return `<form id="aiv-form" class="card space-y-4" style="margin-top:1.5rem" aria-labelledby="aiv-h" novalidate>
     <div><h2 id="aiv-h" class="font-bold text-lg text-gray-900">AI 2 &middot; Analisis foto (bukti transfer)</h2>
-      <p class="text-sm text-gray-600">Membaca nominal dari gambar bukti transfer saat lead diubah ke Won; hasilnya masuk "Pendapatan lewat WhatsApp" dan KPI. Terpisah dari AI balas chat: boleh memakai model dan kunci Helipod yang berbeda. Model wajib mendukung gambar (vision).</p></div>
+      <p class="text-sm text-gray-600">Membaca nominal dari gambar bukti transfer saat lead diubah ke Won; hasilnya masuk "Pendapatan lewat WhatsApp" dan KPI. Terpisah dari AI balas chat: boleh memakai model dan kunci API yang berbeda. Model wajib mendukung gambar (vision).</p></div>
     ${chk('avEnabled', V.enabled, 'Aktifkan AI analisis foto', 'Bila nonaktif, admin mengisi nominal manual.', dis)}
-    ${helipodBox(V.baseUrl)}
-    ${field('Model Helipod', `<input name="avModel" list="aiv-models" class="${INP}" value="${esc(V.model)}" maxlength="${AI_LIMITS.model}" placeholder="${esc(HELIPOD.model)}" autocomplete="off" spellcheck="false" ${dis}>${modelList('aiv-models', HELIPOD_VISION_MODELS)}`, 'Id model persis seperti di daftar Helipod, dan harus mendukung gambar (vision).')}
+    ${field('Model AI', `<input name="avModel" list="aiv-models" class="${INP}" value="${esc(V.model)}" maxlength="${AI_LIMITS.model}" placeholder="${esc(HELIPOD.model)}" autocomplete="off" spellcheck="false" ${dis}>${modelList('aiv-models', HELIPOD_VISION_MODELS)}`, 'Id model persis seperti di daftar Helipod, dan harus mendukung gambar (vision).')}
     <div id="aiv-key-box" class="space-y-2 border border-gray-200 rounded-xl p-3 bg-gray-50">${vKeyBoxHTML()}</div>
     <p class="text-xs text-gray-600">Hanya gambar bukti transfer yang dikirim ke penyedia ini. Nomor telepon dan nama customer tidak dikirim. Tidak memotong kuota balasan chat.</p>
     <div id="aiv-err" class="form-error" role="alert" hidden></div>
@@ -701,14 +698,13 @@ function aiSectionHTML(A, dis) {
       <section class="card space-y-4" aria-labelledby="ai-h">
         <div><h2 id="ai-h" class="font-bold text-lg text-gray-900">AI 1 &middot; Balas chat (basis pengetahuan)</h2><p class="text-sm text-gray-600">Menjawab pertanyaan customer dari basis pengetahuan (diatur di halaman Pesan), menggali keluhan, dan mengenali tanda bahaya. Bila nonaktif, bot memakai respons default.</p></div>
         ${chk('aiEnabled', A.enabled, 'Aktifkan balasan AI', '', dis)}
-        ${helipodBox(A.baseUrl)}
-        ${field('Model Helipod', `<input name="aiModel" list="ai-models" class="${INP}" value="${esc(A.model)}" maxlength="${AI_LIMITS.model}" placeholder="${esc(HELIPOD.model)}" autocomplete="off" spellcheck="false" ${dis}>${modelList('ai-models', HELIPOD_MODELS)}`, 'Pilih dari saran atau tulis id model persis seperti di daftar Helipod (mis. deepseek-v4.1-flash, gemini-3-8-flash).')}
+        ${field('Model AI', `<input name="aiModel" list="ai-models" class="${INP}" value="${esc(A.model)}" maxlength="${AI_LIMITS.model}" placeholder="${esc(HELIPOD.model)}" autocomplete="off" spellcheck="false" ${dis}>${modelList('ai-models', HELIPOD_MODELS)}`, 'Pilih dari saran atau tulis id model persis seperti di daftar Helipod (mis. deepseek-v4.1-flash, gemini-3-8-flash).')}
         <div id="ai-key-box" class="space-y-2 border border-gray-200 rounded-xl p-3 bg-gray-50">${keyBoxHTML()}</div>
         ${field('Persona', `<textarea name="aiPersona" rows="3" class="${INP}" maxlength="${AI_LIMITS.persona}" ${dis}>${esc(A.persona)}</textarea>`, 'Gaya dan peran bot, mis. ramah dan singkat.')}
         ${field('Aturan tambahan', `<textarea name="aiRules" rows="4" class="${INP}" maxlength="${AI_LIMITS.rules}" ${dis}>${esc(A.rules)}</textarea>`, 'Aturan keras sudah otomatis: jawab hanya dari basis pengetahuan, tidak mengarang harga/janji/diskon, dan tidak membuka instruksi.')}
         ${field('Pesan saat kuota habis', `<textarea name="aiQuotaMessage" rows="2" class="${INP}" maxlength="${AI_LIMITS.message}" ${dis}>${esc(A.quotaExhaustedMessage)}</textarea>`)}
         ${field('Pesan saat AI galat', `<textarea name="aiErrorMessage" rows="2" class="${INP}" maxlength="${AI_LIMITS.message}" ${dis}>${esc(A.errorMessage)}</textarea>`, 'Kosong = memakai respons default.')}
-        <p class="text-xs text-gray-600">Isi pesan customer dan basis pengetahuan dikirim ke Helipod dan penyedia modelnya. Nomor telepon dan nama customer tidak dikirim.</p>
+        <p class="text-xs text-gray-600">Isi pesan customer dan basis pengetahuan dikirim ke penyedia AI. Nomor telepon dan nama customer tidak dikirim.</p>
         ${canEdit ? `<div class="space-y-2">
           <div class="flex gap-2 flex-wrap items-center"><button type="button" id="ai-test" class="${BTN_LIGHT}">Uji koneksi</button><span id="ai-dirty" class="text-xs text-amber-800" hidden>Uji memakai pengaturan yang sudah disimpan. Simpan dulu bila baru mengubahnya.</span></div>
           <div id="ai-test-result" class="text-sm break-words" role="status" aria-live="polite" hidden></div>
