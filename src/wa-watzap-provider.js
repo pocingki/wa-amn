@@ -221,6 +221,9 @@ export function createWatzapProvider({ apiKey, webhookToken, baseUrl, host = '',
       return reply(401, { ok: false, error: 'account_mismatch' });
     }
 
+    // Ringkasan tiap kiriman (jumlah + nama kunci, tanpa isi/nomor): membedakan pesan customer, gema balasan admin, dan status.
+    const echoes = parsed.messages.filter((m) => m.fromMe).length;
+    log(`[watzap] webhook: pesan=${parsed.messages.length - echoes} gema_admin=${echoes} status=${parsed.statuses.length} lewati=${parsed.skipped} kunci=${(parsed.fields || []).join(',') || '-'} data=${(parsed.top || []).join(',') || '-'}`);
     for (const s of parsed.statuses) {
       try { await ctx.onStatusUpdate(s); } catch (e) { log('[watzap] status update gagal:', e?.name || 'error'); }
     }

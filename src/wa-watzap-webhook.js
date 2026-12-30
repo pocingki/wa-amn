@@ -204,5 +204,8 @@ export function parseWebhook(rawBody, { now = Date.now } = {}) {
       else skipped++;
     }
   }
-  return { ok: true, messages, statuses, skipped, accountKey };
+  // Nama kunci saja (tanpa nilai) untuk diagnosis: mis. apakah Watzap meneruskan gema balasan dari aplikasi WA Business.
+  const fields = [...new Set(values.flatMap(({ value: v }) => Object.keys(v || {})))].sort();
+  const top = isObj(json?.data) ? Object.keys(json.data).sort() : [];
+  return { ok: true, messages, statuses, skipped, accountKey, fields, top };
 }
