@@ -3,6 +3,7 @@ import {
   $, api, send, esc, icon, chatHTML, bindChatMedia, popMenu, toast, fmtTime, previewText, debounce,
   onEvent, loadSettings, getMe, isAdminRole, setActiveChat, confirmDialog, modal, TYPE_LABEL, INP,
 } from '../lib.js';
+import { parseJurnalText, renderInvoice, cleanInvoice, INVOICE_DEFAULTS } from '../invoice.js';
 
 let S, list = [], phone = null, conv = null, sel = false, first = true, admin = true, sending = false, markingRead = false;
 let filter = 'all', query = '';
@@ -46,6 +47,7 @@ export async function mount(el) {
       <div class="wa-tools">
         <div class="search-box">${icon('search')}<label class="sr-only" for="p-q">Cari percakapan</label><input id="p-q" type="search" autocomplete="off" placeholder="Cari nama, nomor, atau isi pesan"></div>
         <div class="chips" role="group" aria-label="Filter percakapan" id="p-filters"></div>
+        <button type="button" id="p-invoice" class="wa-hbtn wa-hbtn--primary mt-2" title="Kirim invoice Jurnal ke nomor mana saja, termasuk yang belum pernah chat">Kirim invoice</button>
       </div>
       <div id="p-items"></div>
     </aside>
@@ -55,6 +57,7 @@ export async function mount(el) {
   $('#p-items').onclick = (e) => { const it = e.target.closest('[data-p]'); if (it) open(it.dataset.p); };
   $('#p-pane').onclick = onPane;
   $('#p-q').oninput = debounce((e) => { query = e.target.value; kList = ''; renderList(); }, 150);
+  $('#p-invoice').onclick = () => invoiceDialog('');
   $('#p-filters').onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) { filter = b.dataset.f; kList = ''; renderList(); } };
 
   refresh = debounce(tick, 400);
@@ -296,7 +299,7 @@ async function onPane(e) {
       }
       case 'to-lead': await toLead(); break;
       case 'kebab': {
-        const items = [];
+        const items = [{ label: 'Kirim invoice', fn: () => invoiceDialog(phone) }];
         if (admin) {
           items.push({ label: 'Pilih pesan', fn: () => { sel = true; picked.clear(); reset(); renderHead(); renderBody(); } });
           items.push({ label: 'Hapus percakapan', danger: true, fn: delConv });
@@ -316,6 +319,58 @@ async function onPane(e) {
       case 'retry': await retry(a); break;
     }
   } catch (err) { toast(err.message, true); }
+}
+
+/* ---------- kirim invoice Jurnal ---------- */
+const INV_FIELDS = [['name', 'Nama customer', 80], ['date', 'Tanggal transaksi', 30], ['number', 'Nomor faktur', 40], ['amount', 'Nominal', 40], ['url', 'Link faktur', 300]];
+
+function invoiceDialog(prefill) {
+  const inv = { ...INVOICE_DEFAULTS, ...(S.invoice || {}) };
+  const d = modal('Kirim invoice', `
+    <label class="block text-sm font-medium text-gray-800">Nomor WhatsApp customer
+      <input name="phone" inputmode="tel" autocomplete="off" maxlength="20" class="${INP} mt-1" placeholder="08xxx atau 628xxx" value="${esc(prefill || '')}"></label>
+    <p class="text-xs text-gray-700" data-inv-status role="status" aria-live="polite"></p>
+    <label class="block text-sm font-medium text-gray-800">Tempel teks invoice dari Jurnal
+      <textarea name="paste" rows="4" class="${INP} mt-1" placeholder="Halo ..., terima kasih ... faktur 10001 sebesar Rp. 250.000,00 ... https://jci.jurnal.id/..."></textarea></label>
+    <p class="text-xs text-gray-600">Kolom di bawah terisi otomatis dari teks Jurnal. Periksa dan ubah bila perlu.</p>
+    <div class="grid sm:grid-cols-2 gap-3">${INV_FIELDS.map(([k, l, max]) => `<label class="block text-sm font-medium text-gray-800${k === 'url' ? ' sm:col-span-2' : ''}">${l}<input name="${k}" maxlength="${max}" autocomplete="off" class="${INP} mt-1"></label>`).join('')}</div>
+    <div><p class="text-sm font-medium text-gray-800 mb-1">Pratinjau pesan</p><div data-inv-preview class="text-sm whitespace-pre-line bg-gray-50 border border-gray-200 rounded p-3 text-gray-800"></div></div>`,
+  async (form) => {
+    const v = Object.fromEntries(new FormData(form));
+    const r = await send('/api/invoice/send', { phone: v.phone, name: v.name, date: v.date, number: v.number, amount: v.amount, url: v.url });
+    await tick();
+    open(r.phone);
+    toast(r.via === 'template' ? `Invoice terkirim memakai template ${inv.templateName}` : 'Invoice terkirim');
+  }, 'Kirim invoice', { wide: true });
+  const form = d.form, status = form.querySelector('[data-inv-status]'), prev = form.querySelector('[data-inv-preview]');
+  const val = () => Object.fromEntries(new FormData(form));
+  const paint = () => {
+    const v = val();
+    const { fields, error } = cleanInvoice(v, inv);
+    prev.textContent = fields ? renderInvoice(fields, inv) : error;
+  };
+  let seq = 0;
+  const check = debounce(async () => {
+    const my = ++seq, p = String(val().phone || '').trim();
+    if (!p) { status.textContent = ''; return; }
+    try {
+      const r = await api('/api/invoice/check?phone=' + encodeURIComponent(p));
+      if (my !== seq) return;
+      status.textContent = r.windowOpen ? `Dikirim sebagai pesan biasa (customer chat dalam 24 jam terakhir)${r.name ? ': ' + r.name : ''}.`
+        : `${r.exists ? 'Customer sudah lebih dari 24 jam tidak chat' : 'Nomor ini belum ada di Percakapan Masuk'}, jadi dikirim memakai template ${r.templateReady ? '"' + inv.templateName + '"' : '(nama template belum diatur di Pengaturan → Pesan bot)'}.`;
+    } catch (e) { if (my === seq) status.textContent = e.message; }
+  }, 300);
+  form.addEventListener('input', (e) => {
+    if (e.target.name === 'paste') {
+      const got = parseJurnalText(e.target.value);
+      for (const [k] of INV_FIELDS) if (got[k]) form.elements[k].value = got[k];
+    }
+    if (e.target.name === 'phone') check();
+    paint();
+  });
+  paint();
+  if (prefill) check();
+  form.elements[prefill ? 'paste' : 'phone'].focus();
 }
 
 async function toLead() {

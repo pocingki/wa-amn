@@ -6,6 +6,7 @@ import {
   knowledgeFromText, previewKnowledgeImport, knowledgeToMarkdown, newKnowledgeId,
 } from '../lib.js';
 import { mountBubbleEditors, readBubbleEditors, bubbleEditorProblems } from '../bubble-editor.js';
+import { INVOICE_DEFAULTS, invoiceSettingsProblem } from '../invoice.js';
 import { cleanGreeting, normalizeGreetings, DEFAULT_GREETINGS } from './pengaturan.js';
 
 let S, root, canEdit = true, off = null, query = '', greet = [];
@@ -121,6 +122,7 @@ function paintKnowledge() {
 function render() {
   const dis = canEdit ? '' : 'disabled';
   const full = knowledgeOf(S).length >= KNOWLEDGE_LIMITS.entries;
+  const inv = { ...INVOICE_DEFAULTS, ...(S.invoice || {}) };
   root.innerHTML = `<h2 class="sr-only">Pesan bot</h2><div class="space-y-8">
   ${canEdit ? '' : `<div class="attn-banner" role="note">${icon('info')}<span>Anda masuk sebagai Agen. Halaman ini hanya bisa dilihat; hanya Admin yang dapat mengubah pengaturan.</span></div>`}
 
@@ -157,6 +159,24 @@ function render() {
         <li>Pesan pembuka tidak memakai kuota AI. Lama sesi bot diatur di Pengaturan.</li>
       </ul>
     </details>
+  </section>
+
+  <section class="card space-y-4" aria-labelledby="h-inv">
+    <div><h2 id="h-inv" class="text-xl font-bold">Invoice Jurnal</h2><p class="text-sm text-gray-600">Dipakai tombol <b>Kirim invoice</b> di Percakapan Masuk. Customer yang chat dalam 24 jam terakhir dikirimi pesan biasa; selain itu (termasuk nomor yang belum pernah chat) wajib memakai template yang sudah disetujui Meta di dashboard Watzap.</p></div>
+    <form id="inv-form" class="space-y-4" novalidate>
+      <div class="grid sm:grid-cols-2 gap-4">
+        ${field('Nama template Watzap', `<input name="templateName" maxlength="512" autocomplete="off" class="${INP}" value="${esc(inv.templateName)}" placeholder="invoice_jurnal" ${dis}>`, 'Persis seperti di Watzap: huruf kecil, angka, garis bawah. Kosongkan bila template belum disetujui (invoice hanya bisa dikirim ke chat dalam 24 jam).')}
+        ${field('Kode bahasa template', `<input name="templateLanguage" maxlength="6" autocomplete="off" class="${INP} !w-28" value="${esc(inv.templateLanguage)}" ${dis}>`, 'Biasanya <b>id</b> (Indonesian).')}
+      </div>
+      <fieldset class="space-y-2"><legend class="text-sm font-medium mb-1">Letak link faktur di template</legend>
+        <label class="flex gap-2 items-start text-sm"><input type="radio" name="linkMode" value="button" class="mt-1" ${inv.linkMode === 'button' ? 'checked' : ''} ${dis}><span>Tombol <b>Lihat Faktur</b> (URL dinamis). Isi template: {{1}} nama, {{2}} tanggal, {{3}} nomor faktur, {{4}} nominal; tombol URL = awalan link + {{1}}.</span></label>
+        <label class="flex gap-2 items-start text-sm"><input type="radio" name="linkMode" value="body" class="mt-1" ${inv.linkMode === 'body' ? 'checked' : ''} ${dis}><span>Di dalam teks pesan. Isi template: {{1}} nama, {{2}} tanggal, {{3}} nomor faktur, {{4}} nominal, {{5}} link.</span></label>
+      </fieldset>
+      ${field('Awalan link Jurnal (untuk tombol)', `<input name="linkPrefix" maxlength="200" autocomplete="off" class="${INP}" value="${esc(inv.linkPrefix)}" placeholder="https://jci.jurnal.id/" ${dis}>`, 'Bagian link yang sama di semua invoice. Harus sama persis dengan URL tombol di template.')}
+      ${field('Isi pesan biasa (dalam 24 jam)', `<textarea name="message" rows="5" maxlength="1500" class="${INP}" ${dis}>${esc(inv.message)}</textarea>`, 'Juga dicatat di riwayat chat. Variabel: {nama} {tanggal} {faktur} {nominal} {link}.')}
+      <div id="inv-err" class="form-error" role="alert" hidden></div>
+      ${canEdit ? `<button class="${BTN_DARK}">Simpan pengaturan invoice</button>` : ''}
+    </form>
   </section>
 
   <section class="card space-y-4" aria-labelledby="h-kb">
@@ -211,6 +231,19 @@ function bind() {
     } catch (err) { box.textContent = err.message; box.hidden = false; }
   };
   bindGreetings();
+  $('#inv-form').onsubmit = (e) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    const v = Object.fromEntries(new FormData(e.target)), box = $('#inv-err');
+    const x = {
+      templateName: String(v.templateName ?? '').trim().toLowerCase(), templateLanguage: String(v.templateLanguage ?? '').trim(),
+      linkMode: String(v.linkMode || 'button'), linkPrefix: String(v.linkPrefix ?? '').trim(), message: String(v.message ?? ''),
+    };
+    const bad = invoiceSettingsProblem(x) || (x.linkMode === 'button' && !x.linkPrefix ? 'Isi awalan link Jurnal untuk tombol.' : '');
+    if (bad) { box.textContent = bad; box.hidden = false; return; }
+    box.hidden = true;
+    commit({ invoice: x });
+  };
 
   root.onclick = async (e) => {
     const b = e.target.closest('button');

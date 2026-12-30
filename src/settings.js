@@ -8,6 +8,7 @@ import { AGENT_DEFAULTS, TERMS_MAX, TRIGGERS_MAX, OLD_SCHEDULE_DEFAULT } from '.
 import { cleanBubbles } from './bubbles.js';
 import { KPI_TARGET_DEFAULTS, sanitizeKpiTargets } from './kpi.js';
 import { normalizeHex, checkBase } from '../public/assets/js/brand-color.js';
+import { INVOICE_DEFAULTS, cleanInvoiceSettings, invoiceSettingsProblem } from '../public/assets/js/invoice.js';
 
 const OPENING_LAMA = 'Halo {nama}, selamat datang. Saya {bot}, asisten virtual yang membantu {admin}. Ada yang bisa kami bantu?';
 const MASK = '••••';
@@ -73,6 +74,8 @@ export const DEFAULTS = {
   menuAdminChoice: '',
   // Hanya tampilan nomor: 'digits' (6281381688802) | 'international' (+62 813-8168-8802).
   phoneFormat: 'digits',
+  // Kirim invoice Jurnal: nama template Watzap (di luar 24 jam), cara link, dan isi pesan teks biasa (dalam 24 jam).
+  invoice: { ...INVOICE_DEFAULTS },
   // Balasan AI. Kunci API ada di ai-secret.js, bukan di sini.
   ai: {
     enabled: false,
@@ -352,6 +355,11 @@ function clean(p, base) {
     }
     o.phoneFormat = p.phoneFormat.trim();
   }
+  if (p.invoice && typeof p.invoice === 'object') {
+    const bad = invoiceSettingsProblem(p.invoice);
+    if (bad) throw err('VALIDATION', bad);
+    o.invoice = cleanInvoiceSettings(p.invoice, base?.invoice);
+  }
   if (Array.isArray(p.greetingWords) || typeof p.greetingWords === 'string') o.greetingWords = cleanGreetingWords(p.greetingWords);
   if (p.notify && typeof p.notify === 'object') {
     const n = p.notify;
@@ -451,6 +459,7 @@ function normalize(saved) {
   s.greetingWords = Array.isArray(saved.greetingWords) ? cleanGreetingWords(saved.greetingWords) : [...DEFAULTS.greetingWords];
   s.phoneFormat = PHONE_FORMATS.includes(saved.phoneFormat) ? saved.phoneFormat : DEFAULTS.phoneFormat;
   s.requiredFields = cleanRequired(saved.requiredFields, DEFAULTS);
+  s.invoice = cleanInvoiceSettings(saved.invoice);
   if (!WA_PROVIDERS.includes(s.waProvider)) s.waProvider = DEFAULTS.waProvider; // berkas lama ('baileys')/rusak -> bawaan
   s.version = Number.isInteger(saved.version) && saved.version >= 1 ? saved.version : 1;
   return s;
