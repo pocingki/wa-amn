@@ -332,8 +332,10 @@ function invoiceDialog(prefill) {
     <p class="text-xs text-gray-700" data-inv-status role="status" aria-live="polite"></p>
     <label class="block text-sm font-medium text-gray-800">Tempel teks invoice dari Jurnal
       <textarea name="paste" rows="4" class="${INP} mt-1" placeholder="Halo ..., terima kasih ... faktur 10001 sebesar Rp. 250.000,00 ... https://jci.jurnal.id/..."></textarea></label>
-    <p class="text-xs text-gray-600">Kolom di bawah terisi otomatis dari teks Jurnal. Periksa dan ubah bila perlu.</p>
-    <div class="grid sm:grid-cols-2 gap-3">${INV_FIELDS.map(([k, l, max]) => `<label class="block text-sm font-medium text-gray-800${k === 'url' ? ' sm:col-span-2' : ''}">${l}<input name="${k}" maxlength="${max}" autocomplete="off" class="${INP} mt-1"></label>`).join('')}</div>
+    <p class="text-xs text-gray-600">Cukup tempel teksnya: nama, tanggal, nomor faktur, nominal, dan link dibaca otomatis.</p>
+    <details data-inv-edit class="text-sm"><summary class="cursor-pointer font-medium text-gray-800">Ubah data invoice (tidak wajib)</summary>
+      <div class="grid sm:grid-cols-2 gap-3 mt-3">${INV_FIELDS.map(([k, l, max]) => `<label class="block text-sm font-medium text-gray-800${k === 'url' ? ' sm:col-span-2' : ''}">${l}<input name="${k}" maxlength="${max}" autocomplete="off" class="${INP} mt-1"></label>`).join('')}</div>
+    </details>
     <div><p class="text-sm font-medium text-gray-800 mb-1">Pratinjau pesan</p><div data-inv-preview class="text-sm whitespace-pre-line bg-gray-50 border border-gray-200 rounded p-3 text-gray-800"></div></div>`,
   async (form) => {
     const v = Object.fromEntries(new FormData(form));
@@ -344,10 +346,13 @@ function invoiceDialog(prefill) {
   }, 'Kirim invoice', { wide: true });
   const form = d.form, status = form.querySelector('[data-inv-status]'), prev = form.querySelector('[data-inv-preview]');
   const val = () => Object.fromEntries(new FormData(form));
+  const edit = form.querySelector('[data-inv-edit]');
   const paint = () => {
     const v = val();
+    const empty = INV_FIELDS.every(([k]) => !String(v[k] || '').trim());
     const { fields, error } = cleanInvoice(v, inv);
-    prev.textContent = fields ? renderInvoice(fields, inv) : error;
+    prev.textContent = fields ? renderInvoice(fields, inv) : empty ? 'Tempel teks invoice dari Jurnal di atas.' : error;
+    if (!fields && !empty) edit.open = true; // ada data yang tidak terbaca: tampilkan kolom supaya bisa dilengkapi
   };
   let seq = 0;
   const check = debounce(async () => {
