@@ -179,6 +179,7 @@ async function sendMessage(ctx, b) {
   const m = C.addMessage(conv, 'bot', stored, Date.now());
   Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: kind === 'scheduleConfirm' ? 'schedule_confirm' : 'app', sender: `app:${ctx.app.name}` });
   if (kind === 'scheduleConfirm') {
+    conv.pendingSchedule = null;
     // Bubble tambahan dari Pengaturan (setelah pesan konfirmasi). Gagal kirim tidak menggagalkan respons ini.
     const wa = dry || ctx.sendText ? null : await import('../whatsapp.js');
     const io = dry ? { send: async () => ({ waId: `dry-${randomUUID().slice(0, 8)}` }) }
@@ -214,6 +215,7 @@ async function scheduleWindowClosed(ctx, { phone, jid, conv, text, vars, S, name
         waId = (await send(jid, A.scheduleTemplateName, A.scheduleTemplateLanguage || 'id', scheduleTemplateParams(vars, S)))?.waId;
       }
       if (!conv) conv = C.getOrCreate(phone, jid, name).conv;
+      conv.pendingSchedule = null;
       const m = C.addMessage(conv, 'bot', text, Date.now());
       Object.assign(m, { type: 'text', status: 'sent', waId, replyKind: 'schedule_confirm', template: A.scheduleTemplateName, sender: `app:${ctx.app.name}` });
       C.save(conv);
@@ -232,6 +234,8 @@ async function scheduleWindowClosed(ctx, { phone, jid, conv, text, vars, S, name
     const reason = `Konfirmasi jadwal${when ? ' ' + when : ''} belum terkirim: customer sudah lebih dari 24 jam tidak chat. Hubungi customer.`;
     C.addMessage(conv, 'system', reason, Date.now());
     conv.needsAttention = true; conv.attentionReason = reason; conv.attentionAt = Date.now();
+    // Data jadwal disimpan untuk tombol "Kirim pengingat jadwal" (menu titik tiga) di Percakapan Masuk.
+    conv.pendingSchedule = { nama: vars.nama || '', tanggal: vars.tanggal || '', jam: vars.jam || '', layanan: vars.layanan || '', at: Date.now() };
     C.save(conv);
     emit('conversation:attention', { phone, reason });
     reminded = true;

@@ -369,7 +369,7 @@ export function popMenu(anchor, items) {
   const el = document.createElement('div');
   el.className = 'pop-menu';
   el.setAttribute('role', 'menu');
-  el.innerHTML = items.map((it, i) => `<button type="button" role="menuitem" tabindex="-1" data-i="${i}" ${it.disabled ? 'aria-disabled="true" disabled' : ''} class="${it.danger ? 'danger' : ''}">${esc(it.label)}</button>`).join('');
+  el.innerHTML = items.map((it, i) => `<button type="button" role="menuitem" tabindex="-1" data-i="${i}" ${it.disabled ? 'aria-disabled="true" disabled' : ''} class="${it.danger ? 'danger' : ''}${it.attn ? ' menu-attn' : ''}">${esc(it.label)}${it.attn ? '<span class="sr-only"> (perlu perhatian)</span>' : ''}</button>`).join('');
   document.body.appendChild(el);
   const r = anchor.getBoundingClientRect();
   const w = el.offsetWidth || 190, h = el.offsetHeight || 40;

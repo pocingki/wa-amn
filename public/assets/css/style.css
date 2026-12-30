@@ -115,6 +115,11 @@ i.fa-solid, i.fa-regular, i.fa-brands { display: none; } /* sisa ikon Font Aweso
 .pop-menu { position: fixed; z-index: 70; min-width: 190px; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.15); padding: 4px 0; font-size: 14px; color: #1f2937; }
 .pop-menu button { display: block; width: 100%; text-align: left; padding: 8px 16px; background: none; border: 0; cursor: pointer; }
 .pop-menu button:hover, .pop-menu button:focus { background: var(--brand-50); }
+/* Titik merah "perlu perhatian": di tombol titik tiga dan di butir menu yang perlu ditindaklanjuti. */
+.attn-dot { position: relative; }
+.attn-dot::after { content: ''; position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 2px #fff; }
+.pop-menu button.menu-attn { color: #b91c1c; font-weight: 600; }
+.pop-menu button.menu-attn::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #dc2626; margin-right: 8px; vertical-align: middle; }
 .pop-menu button.danger { color: #b91c1c; }
 .pop-menu button:disabled { color: #6b7280; cursor: default; }
 

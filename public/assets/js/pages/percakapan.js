@@ -173,7 +173,7 @@ async function maybeMarkRead() {
 function renderHead() {
   const mins = conv.remainingMs == null ? null : Math.ceil(conv.remainingMs / 60000);
   const isLead = leadPhones.has(String(conv.phone));
-  const key = JSON.stringify([conv.mode, conv.name, sel, picked.size, mins, isLead, admin]);
+  const key = JSON.stringify([conv.mode, conv.name, sel, picked.size, mins, isLead, admin, !!conv.needsAttention, !!conv.pendingSchedule]);
   if (key === kHead) return;
   kHead = key;
   const state = conv.mode === 'bot' ? `Dibalas ${S.botName}${mins != null ? ` (sisa ${mins} menit)` : ''}` : `Ditangani ${S.adminName}`;
@@ -186,7 +186,7 @@ function renderHead() {
          ${isLead && conv.mode === 'admin' ? '<button type="button" data-a="finish" class="wa-hbtn wa-hbtn--primary">Selesaikan percakapan</button>' : ''}
          <button type="button" data-a="${conv.mode === 'bot' ? 'takeover' : 'tobot'}" class="wa-hbtn">${conv.mode === 'bot' ? 'Take over admin' : 'Kembalikan ke bot'}</button>
          ${isLead ? '<a href="#/crm" class="wa-hbtn">Lihat di CRM</a>' : '<button type="button" data-a="to-lead" class="wa-hbtn">Jadikan lead</button>'}
-         <button type="button" data-a="kebab" class="wa-hbtn" aria-label="Opsi percakapan" title="Opsi">${icon('dots')}</button>`}</div>`;
+         <button type="button" data-a="kebab" class="wa-hbtn${conv.needsAttention ? ' attn-dot' : ''}" aria-label="Opsi percakapan${conv.needsAttention ? ' (perlu perhatian)' : ''}" title="Opsi">${icon('dots')}</button>`}</div>`;
 }
 
 function renderAlert() {
@@ -299,7 +299,10 @@ async function onPane(e) {
       }
       case 'to-lead': await toLead(); break;
       case 'kebab': {
-        const items = [{ label: 'Kirim invoice', fn: () => invoiceDialog(phone) }];
+        const items = [
+          { label: 'Kirim pengingat jadwal', attn: !!conv.pendingSchedule, fn: () => reminderDialog() },
+          { label: 'Kirim invoice', fn: () => invoiceDialog(phone) },
+        ];
         if (admin) {
           items.push({ label: 'Pilih pesan', fn: () => { sel = true; picked.clear(); reset(); renderHead(); renderBody(); } });
           items.push({ label: 'Hapus percakapan', danger: true, fn: delConv });
@@ -319,6 +322,53 @@ async function onPane(e) {
       case 'retry': await retry(a); break;
     }
   } catch (err) { toast(err.message, true); }
+}
+
+/* ---------- kirim pengingat jadwal ---------- */
+const LONG_DAY = (ymd) => {
+  const t = Date.parse(`${ymd}T12:00:00+07:00`);
+  return Number.isNaN(t) ? ymd : new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' }).format(new Date(t));
+};
+/** Sama dengan isi konfirmasi jadwal di server (teks dari Pengaturan > Agen CRM). */
+export function scheduleText(tpl, v, brand = '') {
+  const x = { klinik: brand, ...v };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(x.tanggal || '')) x.tanggal = LONG_DAY(x.tanggal);
+  const t = String(tpl || '').split('\n').filter((l) => !/\{link\}/i.test(l)).join('\n');
+  return t.replace(/\{(nama|tanggal|jam|layanan|klinik)\}/gi, (_, k) => x[k.toLowerCase()] || '').replace(/[ \t]{2,}/g, ' ').replace(/ ([,.])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function reminderDialog() {
+  const at = phone, c = conv, ps = c.pendingSchedule || {};
+  const A = S.crmAgent || {};
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(ps.tanggal || '') ? ps.tanggal : '';
+  const time = /^\d{1,2}[:.]\d{2}$/.test(ps.jam || '') ? ps.jam.replace('.', ':').padStart(5, '0') : '';
+  const d = modal('Kirim pengingat jadwal', `
+    ${c.pendingSchedule ? '<div class="attn-banner" role="note"><span>Konfirmasi jadwal dari Acesio belum terkirim ke customer ini. Data di bawah sudah terisi dari jadwalnya.</span></div>' : ''}
+    <div class="grid sm:grid-cols-2 gap-3">
+      <label class="block text-sm font-medium text-gray-800">Nama customer<input name="nama" maxlength="80" class="${INP} mt-1" value="${esc(ps.nama || c.name || '')}"></label>
+      <label class="block text-sm font-medium text-gray-800">Layanan<input name="layanan" maxlength="80" class="${INP} mt-1" value="${esc(ps.layanan || '')}" placeholder="Fisioterapi"></label>
+      <label class="block text-sm font-medium text-gray-800">Tanggal<input name="tanggal" type="date" class="${INP} mt-1" value="${esc(date)}" required></label>
+      <label class="block text-sm font-medium text-gray-800">Jam<input name="jam" type="time" class="${INP} mt-1" value="${esc(time)}" required></label>
+    </div>
+    <p class="text-xs text-gray-700" data-rem-status role="status" aria-live="polite"></p>
+    <div><p class="text-sm font-medium text-gray-800 mb-1">Pratinjau pesan</p><div data-rem-preview class="text-sm whitespace-pre-line bg-gray-50 border border-gray-200 rounded p-3 text-gray-800"></div>
+    <p class="text-xs text-gray-600 mt-1">Isi pesan diatur di Pengaturan → Agen CRM → Konfirmasi jadwal.</p></div>`,
+  async (form) => {
+    const v = Object.fromEntries(new FormData(form));
+    if (!v.tanggal || !v.jam) throw new Error('Isi tanggal dan jam jadwal.');
+    const r = await send('/api/reminder/schedule', { phone: at, nama: v.nama, layanan: v.layanan, tanggal: v.tanggal, jam: v.jam });
+    await tick();
+    toast(r.via === 'template' ? `Pengingat jadwal terkirim lewat template ${A.scheduleTemplateName}` : 'Pengingat jadwal terkirim');
+  }, 'Kirim pengingat', { wide: true });
+  const form = d.form, prev = form.querySelector('[data-rem-preview]'), status = form.querySelector('[data-rem-status]');
+  const paint = () => { prev.textContent = scheduleText(A.scheduleMessage, Object.fromEntries(new FormData(form)), S.brandName || '') || '(isi pesan konfirmasi masih kosong)'; };
+  form.addEventListener('input', paint);
+  paint();
+  api('/api/invoice/check?phone=' + encodeURIComponent(at)).then((r) => {
+    status.textContent = r.windowOpen ? 'Dikirim sebagai pesan biasa (customer chat dalam 24 jam terakhir).'
+      : A.scheduleTemplateName ? `Customer sudah lebih dari 24 jam tidak chat, jadi dikirim lewat template "${A.scheduleTemplateName}".`
+        : 'Customer sudah lebih dari 24 jam tidak chat. Pengingat hanya bisa dikirim lewat template: isi nama template di Pengaturan → Agen CRM → Konfirmasi jadwal.';
+  }).catch(() => {});
 }
 
 /* ---------- kirim invoice Jurnal ---------- */
