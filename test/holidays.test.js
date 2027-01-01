@@ -42,10 +42,25 @@ test('clean: buang rusak, satu per tanggal, urut; validasi memberi pesan', () =>
     { date: '2027-05-01', name: 'B' }, { date: '2027-01-01', name: ' A\n' }, { date: '2027-01-01', name: 'dup' },
     { date: 'salah', name: 'X' }, { date: '2027-02-02', name: '' }, null,
   ] });
-  assert.deepEqual(c, { enabled: true, note: 'x', dates: [{ date: '2027-01-01', name: 'A' }, { date: '2027-05-01', name: 'B' }] });
+  assert.deepEqual(c, { enabled: true, note: 'x', closedWeekdays: [0], dates: [{ date: '2027-01-01', name: 'A' }, { date: '2027-05-01', name: 'B' }] });
   assert.equal(holidaySettingsProblem({ dates: [{ date: '2027-02-30', name: 'A' }] }), 'Hari libur #1: tanggal tidak valid.');
   assert.match(holidaySettingsProblem({ dates: [{ date: '2027-02-03', name: ' ' }] }), /nama wajib/);
   assert.equal(holidaySettingsProblem({ enabled: true, dates: [] }), '');
+  assert.equal(holidaySettingsProblem({ closedWeekdays: [7] }), 'Hari tutup mingguan tidak valid.');
+  assert.deepEqual(cleanHolidaySettings({ closedWeekdays: [6, 0, 0, 9, 'x'] }).closedWeekdays, [0, 6]);
+  assert.deepEqual(cleanHolidaySettings({ closedWeekdays: [] }).closedWeekdays, [], 'boleh tanpa hari tutup mingguan');
+});
+
+test('hari Minggu tutup: tercantum di konteks, Sabtu -> besok (Minggu) ditandai TUTUP', () => {
+  const sat = Date.parse('2027-03-13T03:00:00Z'); // Sabtu 13 Maret 2027, 10:00 WIB
+  const t = buildHolidayContext({ ...HOLIDAY_DEFAULTS, enabled: true }, sat);
+  assert.match(t, /Klinik TUTUP setiap hari Minggu\./);
+  assert.match(t, /Hari ini: Sabtu, 13 Maret 2027\. Besok: Minggu, 14 Maret 2027 \(klinik TUTUP\)\./);
+  const none = buildHolidayContext({ ...HOLIDAY_DEFAULTS, enabled: true, closedWeekdays: [] }, sat);
+  assert.ok(!/setiap hari/.test(none));
+  assert.match(none, /Besok: Minggu, 14 Maret 2027\./);
+  // Tanggal merah di hari kerja juga ditandai TUTUP pada "hari ini".
+  assert.match(buildHolidayContext({ ...HOLIDAY_DEFAULTS, enabled: true }, T), /Hari ini: Selasa, 9 Maret 2027 \(klinik TUTUP\)/);
 });
 
 test('isi ulang bawaan tidak menimpa tanggal yang sudah ada', () => {
@@ -58,7 +73,7 @@ test('isi ulang bawaan tidak menimpa tanggal yang sudah ada', () => {
 test('konteks: kosong bila nonaktif; aktif memuat hari ini, BESOK, hanya tanggal ke depan', () => {
   assert.equal(buildHolidayContext({ ...HOLIDAY_DEFAULTS, enabled: false }, T), '');
   const t = buildHolidayContext({ ...HOLIDAY_DEFAULTS, enabled: true }, T);
-  assert.match(t, /Hari ini: Selasa, 9 Maret 2027\. Besok: Rabu, 10 Maret 2027\./);
+  assert.match(t, /Hari ini: Selasa, 9 Maret 2027 \(klinik TUTUP\)\. Besok: Rabu, 10 Maret 2027 \(klinik TUTUP\)\./);
   assert.match(t, /- Selasa, 9 Maret 2027: Cuti bersama Idul Fitri \(HARI INI\)/);
   assert.match(t, /- Rabu, 10 Maret 2027: Idul Fitri 1448 H \(BESOK\)/);
   assert.ok(!t.includes('1 Januari 2027'), 'tanggal lewat tidak dikirim');
@@ -70,6 +85,7 @@ test('konteks: kosong bila nonaktif; aktif memuat hari ini, BESOK, hanya tanggal
 test('pengaturan: bawaan nonaktif + daftar 2027; simpan, validasi, publicView', () => {
   const c = settings.get();
   assert.equal(c.holidays.enabled, false);
+  assert.deepEqual(c.holidays.closedWeekdays, [0], 'bawaan: Minggu tutup');
   assert.equal(c.holidays.dates.length, 26);
   const r = settings.update({ holidays: { enabled: true, dates: [{ date: '2027-03-10', name: 'Lebaran' }] } });
   assert.equal(r.holidays.enabled, true);

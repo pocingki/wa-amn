@@ -7,7 +7,7 @@ import {
 } from '../lib.js';
 import { mountBubbleEditors, readBubbleEditors, bubbleEditorProblems } from '../bubble-editor.js';
 import { INVOICE_DEFAULTS, invoiceSettingsProblem } from '../invoice.js';
-import { HOLIDAY_DEFAULTS, HOLIDAY_LIMITS, cleanHolidaySettings, holidaySettingsProblem, mergeHolidayDefaults, formatHolidayDate, isIsoDate, todayJakarta } from '../holidays.js';
+import { DAYS as WEEKDAYS, HOLIDAY_DEFAULTS, HOLIDAY_LIMITS, cleanHolidaySettings, holidaySettingsProblem, mergeHolidayDefaults, formatHolidayDate, isIsoDate, todayJakarta } from '../holidays.js';
 import { cleanGreeting, normalizeGreetings, DEFAULT_GREETINGS } from './pengaturan.js';
 
 let S, root, canEdit = true, off = null, query = '', greet = [], hol = null;
@@ -133,7 +133,8 @@ function bindHolidays() {
     e.preventDefault();
     if (!canEdit) return;
     const box = $('#hol-err');
-    const next = { enabled: form.enabled.checked, note: String(form.note.value ?? ''), dates: hol.dates };
+    const closedWeekdays = [...form.querySelectorAll('input[name=closedWeekday]:checked')].map((x) => Number(x.value));
+    const next = { enabled: form.enabled.checked, note: String(form.note.value ?? ''), closedWeekdays, dates: hol.dates };
     const bad = holidaySettingsProblem(next);
     if (bad) { box.textContent = bad; box.hidden = false; return; }
     box.hidden = true;
@@ -260,6 +261,10 @@ function render() {
     <div><h2 id="h-hol" class="text-xl font-bold">Hari Libur &amp; Tutup Klinik</h2><p class="text-sm text-gray-600">Bila aktif, AI tahu klinik <b>tutup</b> pada tanggal di bawah, termasuk tanggal hari ini, sehingga bisa menjawab pertanyaan seperti "besok buka?". Selain tanggal merah, tambahkan hari tutup lain kapan saja (mis. acara internal), dan hapus bila batal.</p></div>
     <form id="hol-form" class="space-y-4" novalidate>
       <label class="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="enabled" ${hol.enabled ? 'checked' : ''} ${dis}> Aktifkan: masukkan hari libur ke basis pengetahuan AI</label>
+      <fieldset class="space-y-1"><legend class="text-sm font-medium">Tutup setiap hari</legend>
+        <div class="flex flex-wrap gap-x-4 gap-y-1">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="flex items-center gap-1 text-sm"><input type="checkbox" name="closedWeekday" value="${d}" ${hol.closedWeekdays.includes(d) ? 'checked' : ''} ${dis}> ${WEEKDAYS[d]}</label>`).join('')}</div>
+        <p class="text-xs text-gray-600">Hari tutup rutin tiap minggu. AI menjawab klinik tutup di hari itu.</p>
+      </fieldset>
       ${field('Keterangan untuk AI', `<textarea name="note" rows="2" maxlength="${HOLIDAY_LIMITS.note}" class="${INP}" ${dis}>${esc(hol.note)}</textarea>`, 'Kalimat pembuka sebelum daftar tanggal. Contoh: jam buka setelah libur, kontak darurat, dll.')}
       <div class="overflow-x-auto"><table class="w-full text-left text-sm border-collapse rtable">
         <caption class="sr-only">Daftar hari libur</caption>

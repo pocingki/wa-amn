@@ -39,10 +39,12 @@ export const HOLIDAYS_2027 = Object.freeze([
 export const HOLIDAY_DEFAULTS = Object.freeze({
   enabled: false,
   note: 'Klinik tutup pada hari libur nasional dan cuti bersama berikut. Tidak ada layanan dan jadwal tidak bisa dibuat di tanggal tersebut.',
+  // Hari tutup mingguan: 0 = Minggu ... 6 = Sabtu.
+  closedWeekdays: Object.freeze([0]),
   dates: HOLIDAYS_2027,
 });
 
-const DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+export const DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
 const oneLine = (v, max) => String(v ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -79,6 +81,7 @@ export function holidaySettingsProblem(h) {
     if (!oneLine(x.name, HOLIDAY_LIMITS.name)) return `Hari libur ${formatHolidayDate(x.date)}: nama wajib diisi.`;
   }
   if (String(h.note ?? '').length > HOLIDAY_LIMITS.note) return `Catatan maksimal ${HOLIDAY_LIMITS.note} karakter.`;
+  if ('closedWeekdays' in h && !(Array.isArray(h.closedWeekdays) && h.closedWeekdays.every((d) => Number.isInteger(d) && d >= 0 && d <= 6))) return 'Hari tutup mingguan tidak valid.';
   return '';
 }
 
@@ -89,6 +92,8 @@ export function cleanHolidaySettings(h, base = HOLIDAY_DEFAULTS) {
   const enabled = 'enabled' in src ? src.enabled === true : b.enabled === true;
   const noteSrc = 'note' in src ? src.note : b.note;
   const note = String(noteSrc ?? '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '').trim().slice(0, HOLIDAY_LIMITS.note);
+  const wk = Array.isArray(src.closedWeekdays) ? src.closedWeekdays : Array.isArray(b.closedWeekdays) ? b.closedWeekdays : [];
+  const closedWeekdays = [...new Set(wk.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
   const list = Array.isArray(src.dates) ? src.dates : Array.isArray(b.dates) ? b.dates : [];
   const seen = new Set();
   const dates = [];
@@ -100,7 +105,7 @@ export function cleanHolidaySettings(h, base = HOLIDAY_DEFAULTS) {
     dates.push({ date: x.date, name });
   }
   dates.sort((p, q) => (p.date < q.date ? -1 : p.date > q.date ? 1 : 0));
-  return { enabled, note, dates: dates.slice(0, HOLIDAY_LIMITS.dates) };
+  return { enabled, note, closedWeekdays, dates: dates.slice(0, HOLIDAY_LIMITS.dates) };
 }
 
 /** Tambahkan daftar bawaan ke daftar sekarang tanpa menimpa tanggal yang sudah ada. */
@@ -120,10 +125,15 @@ export function buildHolidayContext(h, nowMs = Date.now()) {
   const upcoming = (Array.isArray(h.dates) ? h.dates : [])
     .filter((x) => x && isIsoDate(x.date) && x.date >= today && x.date <= until);
   const note = String(h.note ?? '').trim() || HOLIDAY_DEFAULTS.note;
+  const weekly = (Array.isArray(h.closedWeekdays) ? h.closedWeekdays : []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+  const weekdayOf = (iso) => new Date(`${iso}T00:00:00Z`).getUTCDay();
+  const listed = (iso) => upcoming.some((x) => x.date === iso);
+  const closedMark = (iso) => (weekly.includes(weekdayOf(iso)) || listed(iso) ? ' (klinik TUTUP)' : '');
   const lines = [
     '### Hari libur nasional (klinik tutup)',
-    `Hari ini: ${formatHolidayDate(today)}. Besok: ${formatHolidayDate(tomorrow)}.`,
+    `Hari ini: ${formatHolidayDate(today)}${closedMark(today)}. Besok: ${formatHolidayDate(tomorrow)}${closedMark(tomorrow)}.`,
   ];
+  if (weekly.length) lines.push(`Klinik TUTUP setiap hari ${[...new Set(weekly)].sort().map((d) => DAYS[d]).join(', ')}. Tidak ada layanan dan jadwal tidak bisa dibuat di hari itu.`);
   if (!upcoming.length) {
     lines.push('Tidak ada hari libur nasional yang tercatat dalam waktu dekat. Ikuti jam buka biasa.');
     return lines.join('\n');
@@ -133,6 +143,6 @@ export function buildHolidayContext(h, nowMs = Date.now()) {
     const mark = x.date === today ? ' (HARI INI)' : x.date === tomorrow ? ' (BESOK)' : '';
     lines.push(`- ${formatHolidayDate(x.date)}: ${oneLine(x.name, HOLIDAY_LIMITS.name)}${mark}`);
   }
-  lines.push('Di luar tanggal di atas, klinik buka seperti biasa sesuai jam buka.');
+  lines.push(weekly.length ? 'Di luar tanggal dan hari tutup di atas, klinik buka seperti biasa sesuai jam buka.' : 'Di luar tanggal di atas, klinik buka seperti biasa sesuai jam buka.');
   return lines.join('\n');
 }
