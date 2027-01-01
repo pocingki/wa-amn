@@ -6,6 +6,7 @@
 // ASUMSI: `knowledge` boleh berupa fungsi buildContext atau objek modul { buildContext } dari src/ai-knowledge.js.
 
 import { BOOKING_RULES, COMPLAINT_RULES, extractTags } from './complaint.js';
+import { buildHolidayContext } from '../public/assets/js/holidays.js';
 
 const DEFAULT_PERSONA = 'Kamu adalah asisten WhatsApp sebuah bisnis. Bersikaplah ramah, sopan, dan membantu.';
 const DEFAULT_MAX_REPLY = 600;
@@ -196,8 +197,12 @@ export function createAiReply({ chat, quota, knowledge, getSettings, getKey, now
 
     try {
       const entries = Array.isArray(S.knowledge) ? S.knowledge : [];
-      const ctx = buildContext ? await buildContext(entries, query, { maxChars: CONTEXT_MAX_CHARS }) : { text: '' };
-      const system = buildSystemPrompt({ persona: ai.persona, rules: ai.rules, maxReplyChars, contextText: ctx?.text, profile, booking: !!S.crmAgent?.enabled });
+      // Hari libur nasional (bila aktif) selalu ikut, di luar pemilihan potongan kata kunci.
+      const holiday = buildHolidayContext(S.holidays, now());
+      const room = Math.max(2000, CONTEXT_MAX_CHARS - (holiday ? holiday.length + 2 : 0));
+      const ctx = buildContext ? await buildContext(entries, query, { maxChars: room }) : { text: '' };
+      const contextText = [holiday, ctx?.text].filter(Boolean).join('\n\n');
+      const system = buildSystemPrompt({ persona: ai.persona, rules: ai.rules, maxReplyChars, contextText, profile, booking: !!S.crmAgent?.enabled });
       const res = await chat({
         provider: ai.provider, apiKey, baseUrl: ai.baseUrl, model: ai.model,
         system, messages,

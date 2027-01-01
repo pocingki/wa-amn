@@ -7,9 +7,10 @@ import {
 } from '../lib.js';
 import { mountBubbleEditors, readBubbleEditors, bubbleEditorProblems } from '../bubble-editor.js';
 import { INVOICE_DEFAULTS, invoiceSettingsProblem } from '../invoice.js';
+import { HOLIDAY_DEFAULTS, HOLIDAY_LIMITS, cleanHolidaySettings, holidaySettingsProblem, mergeHolidayDefaults, formatHolidayDate, isIsoDate, todayJakarta } from '../holidays.js';
 import { cleanGreeting, normalizeGreetings, DEFAULT_GREETINGS } from './pengaturan.js';
 
-let S, root, canEdit = true, off = null, query = '', greet = [];
+let S, root, canEdit = true, off = null, query = '', greet = [], hol = null;
 const GREET_MAX = 100;
 const VARS = 'Variabel: {nama} {bot} {admin}';
 const MAX_FILE = 2 * 1024 * 1024;
@@ -111,6 +112,61 @@ function bindGreetings() {
   $('#g-reset').onclick = () => { greet = [...DEFAULT_GREETINGS]; paint(); };
 }
 
+function paintHolidays() {
+  const body = $('#hol-rows');
+  if (!body) return;
+  if (!hol.dates.length) { body.innerHTML = '<tr><td colspan="3" class="p-6 text-center text-gray-600 italic">Belum ada hari libur.</td></tr>'; return; }
+  const today = todayJakarta();
+  body.innerHTML = hol.dates.map((x, i) => {
+    const past = x.date < today;
+    return `<tr class="${past ? 'text-gray-500' : ''}">
+    <td class="p-3 whitespace-nowrap" data-label="Tanggal">${esc(formatHolidayDate(x.date))}${past ? ' <span class="tag">Lewat</span>' : ''}</td>
+    <td class="p-3" data-label="Nama">${esc(x.name)}</td>
+    <td class="p-3 text-right" data-label="Aksi">${canEdit ? `<button type="button" data-hdel="${i}" class="link-btn danger" aria-label="Hapus hari libur ${esc(x.name)}">Hapus</button>` : '-'}</td></tr>`;
+  }).join('');
+}
+
+function bindHolidays() {
+  const form = $('#hol-form');
+  if (!form) return;
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    const box = $('#hol-err');
+    const next = { enabled: form.enabled.checked, note: String(form.note.value ?? ''), dates: hol.dates };
+    const bad = holidaySettingsProblem(next);
+    if (bad) { box.textContent = bad; box.hidden = false; return; }
+    box.hidden = true;
+    commit({ holidays: next }, { message: 'Hari libur disimpan' });
+  };
+  if (!canEdit) return;
+  form.onclick = (e) => {
+    const b = e.target.closest('button[data-hdel]');
+    if (!b) return;
+    e.stopPropagation();
+    hol.dates.splice(Number(b.dataset.hdel), 1);
+    paintHolidays();
+  };
+  $('#hol-add').onclick = () => {
+    const date = $('#hol-date').value, name = $('#hol-name').value.trim();
+    if (!isIsoDate(date)) return toast('Pilih tanggal dulu.', true);
+    if (!name) return toast('Isi nama libur.', true);
+    if (hol.dates.some((x) => x.date === date)) return toast('Tanggal itu sudah ada di daftar.', true);
+    if (hol.dates.length >= HOLIDAY_LIMITS.dates) return toast(`Maksimal ${HOLIDAY_LIMITS.dates} hari libur.`, true);
+    hol.dates = cleanHolidaySettings({ dates: [...hol.dates, { date, name }] }).dates;
+    $('#hol-date').value = '';
+    $('#hol-name').value = '';
+    paintHolidays();
+  };
+  $('#hol-fill').onclick = () => {
+    const before = hol.dates.length;
+    hol.dates = mergeHolidayDefaults(hol.dates);
+    const added = hol.dates.length - before;
+    paintHolidays();
+    toast(added ? `${added} tanggal merah 2027 ditambahkan. Klik Simpan.` : 'Semua tanggal merah 2027 sudah ada.');
+  };
+}
+
 function paintKnowledge() {
   const body = $('#k-rows'), st = $('#k-stats');
   if (body) body.innerHTML = listHTML();
@@ -121,6 +177,7 @@ function paintKnowledge() {
 
 function render() {
   const dis = canEdit ? '' : 'disabled';
+  hol = cleanHolidaySettings(S.holidays || HOLIDAY_DEFAULTS);
   const full = knowledgeOf(S).length >= KNOWLEDGE_LIMITS.entries;
   const inv = { ...INVOICE_DEFAULTS, ...(S.invoice || {}) };
   root.innerHTML = `<h2 class="sr-only">Pesan bot</h2><div class="space-y-8">
@@ -198,8 +255,29 @@ function render() {
       <thead><tr class="bg-gray-50 border-b border-gray-200 text-gray-600 font-medium"><th scope="col" class="p-3">Aktif</th><th scope="col" class="p-3">Judul</th><th scope="col" class="p-3">Isi</th><th scope="col" class="p-3">Karakter</th><th scope="col" class="p-3">Aksi</th></tr></thead>
       <tbody id="k-rows" class="divide-y divide-gray-200"></tbody></table></div>
   </section>
+
+  <section class="card space-y-4" aria-labelledby="h-hol">
+    <div><h2 id="h-hol" class="text-xl font-bold">Hari Libur &amp; Tutup Klinik</h2><p class="text-sm text-gray-600">Bila aktif, AI tahu klinik <b>tutup</b> pada tanggal di bawah, termasuk tanggal hari ini, sehingga bisa menjawab pertanyaan seperti "besok buka?". Selain tanggal merah, tambahkan hari tutup lain kapan saja (mis. acara internal), dan hapus bila batal.</p></div>
+    <form id="hol-form" class="space-y-4" novalidate>
+      <label class="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="enabled" ${hol.enabled ? 'checked' : ''} ${dis}> Aktifkan: masukkan hari libur ke basis pengetahuan AI</label>
+      ${field('Keterangan untuk AI', `<textarea name="note" rows="2" maxlength="${HOLIDAY_LIMITS.note}" class="${INP}" ${dis}>${esc(hol.note)}</textarea>`, 'Kalimat pembuka sebelum daftar tanggal. Contoh: jam buka setelah libur, kontak darurat, dll.')}
+      <div class="overflow-x-auto"><table class="w-full text-left text-sm border-collapse rtable">
+        <caption class="sr-only">Daftar hari libur</caption>
+        <thead><tr class="bg-gray-50 border-b border-gray-200 text-gray-600 font-medium"><th scope="col" class="p-3">Tanggal</th><th scope="col" class="p-3">Nama</th><th scope="col" class="p-3">Aksi</th></tr></thead>
+        <tbody id="hol-rows" class="divide-y divide-gray-200"></tbody></table></div>
+      ${canEdit ? `<div class="flex gap-2 flex-wrap items-center">
+        <input id="hol-date" type="date" class="${INP} !w-44" aria-label="Tanggal libur baru">
+        <input id="hol-name" class="${INP} flex-1" style="min-width:10rem" maxlength="${HOLIDAY_LIMITS.name}" placeholder="Nama, mis. Tutup: acara internal klinik" aria-label="Nama libur baru" autocomplete="off">
+        <button type="button" id="hol-add" class="${BTN_LIGHT} shrink-0">Tambah</button>
+        <button type="button" id="hol-fill" class="${BTN_LIGHT} shrink-0">Isi tanggal merah 2027</button>
+      </div>` : ''}
+      <div id="hol-err" class="form-error" role="alert" hidden></div>
+      ${canEdit ? `<button class="${BTN_DARK}">Simpan hari libur</button>` : ''}
+    </form>
+  </section>
 </div>`;
   paintKnowledge();
+  paintHolidays();
   mountBubbleEditors($('#msg-form'), S.bubbles || {}, { dis });
   bind();
 }
@@ -231,6 +309,7 @@ function bind() {
     } catch (err) { box.textContent = err.message; box.hidden = false; }
   };
   bindGreetings();
+  bindHolidays();
   $('#inv-form').onsubmit = (e) => {
     e.preventDefault();
     if (!canEdit) return;

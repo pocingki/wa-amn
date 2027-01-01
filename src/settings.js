@@ -9,6 +9,7 @@ import { cleanBubbles } from './bubbles.js';
 import { KPI_TARGET_DEFAULTS, sanitizeKpiTargets } from './kpi.js';
 import { normalizeHex, checkBase } from '../public/assets/js/brand-color.js';
 import { INVOICE_DEFAULTS, cleanInvoiceSettings, invoiceSettingsProblem } from '../public/assets/js/invoice.js';
+import { HOLIDAY_DEFAULTS, cleanHolidaySettings, holidaySettingsProblem } from '../public/assets/js/holidays.js';
 
 const OPENING_LAMA = 'Halo {nama}, selamat datang. Saya {bot}, asisten virtual yang membantu {admin}. Ada yang bisa kami bantu?';
 const MASK = '••••';
@@ -100,6 +101,8 @@ export const DEFAULTS = {
   crmAgent: structuredClone(AGENT_DEFAULTS),
   // Basis pengetahuan untuk AI: [{ id, title, content, enabled }] (batas di KNOWLEDGE_LIMITS).
   knowledge: [],
+  // Hari libur nasional: bila aktif, AI tahu klinik tutup di tanggal ini. Lihat public/assets/js/holidays.js.
+  holidays: cleanHolidaySettings(HOLIDAY_DEFAULTS),
   // Bubble template: pilihan (tombol/daftar) + bubble tambahan per template. Lihat src/bubbles.js.
   bubbles: {},
   // Pertanyaan referensi DIHAPUS: asal customer memakai Sumber yang dideteksi otomatis (platform). Butir dipertahankan
@@ -387,6 +390,11 @@ function clean(p, base) {
   if (p.ai && typeof p.ai === 'object' && !Array.isArray(p.ai)) o.ai = cleanAi(p.ai, base.ai, true);
   if (p.aiVision && typeof p.aiVision === 'object' && !Array.isArray(p.aiVision)) o.aiVision = cleanAiVision(p.aiVision, base.aiVision, true);
   if (p.crmAgent && typeof p.crmAgent === 'object' && !Array.isArray(p.crmAgent)) o.crmAgent = cleanAgent(p.crmAgent, base.crmAgent);
+  if ('holidays' in p) {
+    const bad = holidaySettingsProblem(p.holidays);
+    if (bad) throw err('VALIDATION', bad);
+    o.holidays = cleanHolidaySettings(p.holidays, base?.holidays);
+  }
   if ('knowledge' in p) {
     if (!Array.isArray(p.knowledge)) throw err('VALIDATION', 'Basis pengetahuan harus berupa daftar entri.');
     o.knowledge = cleanKnowledge(p.knowledge, true);
@@ -470,6 +478,7 @@ function normalize(saved) {
   s.phoneFormat = PHONE_FORMATS.includes(saved.phoneFormat) ? saved.phoneFormat : DEFAULTS.phoneFormat;
   s.requiredFields = cleanRequired(saved.requiredFields, DEFAULTS);
   s.invoice = cleanInvoiceSettings(saved.invoice);
+  s.holidays = cleanHolidaySettings(saved.holidays);
   if (!WA_PROVIDERS.includes(s.waProvider)) s.waProvider = DEFAULTS.waProvider; // berkas lama ('baileys')/rusak -> bawaan
   s.version = Number.isInteger(saved.version) && saved.version >= 1 ? saved.version : 1;
   return s;
